@@ -88,18 +88,30 @@ function loadProject(id: string): Promise<ProjectConfig> {
   return readJson(path.join(projectDir(id), 'project.json'), ProjectConfig, 'project creation');
 }
 
-function makeLlm(): LlmClient {
+/**
+ * Stages differ in what they need: `plan` is one call wanting maximum judgment,
+ * `generate` is one call per test case wanting strict instruction-following, and
+ * `profile`/`data`/`heal` are cheap high-volume work. `LLM_MODEL_<STAGE>` lets
+ * each pick its own model, falling back to `LLM_MODEL` when unset.
+ */
+function makeLlm(stage: Stage): LlmClient {
   const apiKey = process.env.LLM_API_KEY;
   if (apiKey === undefined || apiKey === '') {
     fail('LLM_API_KEY is not set — this stage needs an LLM. Set it in .env or the container environment.');
   }
+  const override = process.env[`LLM_MODEL_${stage.toUpperCase()}`];
+  const model = override !== undefined && override !== '' ? override : process.env.LLM_MODEL;
+  if (model === undefined || model === '') {
+    fail(`No model configured — set LLM_MODEL, or LLM_MODEL_${stage.toUpperCase()} for this stage.`);
+  }
   const parsed = LlmConfig.safeParse({
     baseUrl: process.env.LLM_BASE_URL ?? 'https://openrouter.ai/api/v1',
     apiKey,
-    model: process.env.LLM_MODEL ?? 'anthropic/claude-sonnet-4.5',
+    model,
     contextBudget: Number(process.env.LLM_CONTEXT_BUDGET ?? 100_000),
   });
   if (!parsed.success) fail(`bad LLM config: ${parsed.error.issues[0]?.message ?? 'unknown'}`);
+  log('info', `${stage}: using model ${model}${override !== undefined && override !== '' ? ' (stage override)' : ''}`);
   return new LlmClient(parsed.data);
 }
 
@@ -148,7 +160,7 @@ async function stageCrawl(id: string): Promise<void> {
 async function stageProfile(id: string): Promise<void> {
   const dir = projectDir(id);
   const inventory = await readJson(path.join(dir, 'inventory.json'), SiteInventory, 'crawl');
-  const profile = await analyseSite(inventory, makeLlm(), log);
+  const profile = await analyseSite(inventory, makeLlm('profile'), log);
   await writeJson(path.join(dir, 'profile.json'), profile);
   log('info', `profile complete: ${profile.siteType}, ${profile.primaryUserJourneys.length} journey(s)`);
 }
@@ -158,7 +170,7 @@ async function stagePlan(id: string): Promise<void> {
   const dir = projectDir(id);
   const inventory = await readJson(path.join(dir, 'inventory.json'), SiteInventory, 'crawl');
   const profile = await readJson(path.join(dir, 'profile.json'), SiteProfile, 'profile');
-  const plan = await planTests(inventory, profile, makeLlm(), { allowWrites: project.allowWrites }, log);
+  const plan = await planTests(inventory, profile, makeLlm('plan'), { allowWrites: project.allowWrites }, log);
   await writeJson(path.join(dir, 'plan.json'), plan);
   const mutating = plan.cases.filter((c) => c.mutating).length;
   log('info', `plan complete: ${plan.cases.length} case(s), ${mutating} mutating, ${plan.outOfScope.length} out of scope`);
@@ -168,7 +180,7 @@ async function stageData(id: string): Promise<void> {
   const dir = projectDir(id);
   const inventory = await readJson(path.join(dir, 'inventory.json'), SiteInventory, 'crawl');
   const plan = await readJson(path.join(dir, 'plan.json'), TestPlan, 'plan');
-  const data = await generateTestData(inventory, plan, makeLlm(), log);
+  const data = await generateTestData(inventory, plan, makeLlm('data'), log);
   await writeJson(path.join(dir, 'testdata.json'), data);
   log('info', `data complete: fixtures for ${data.forms.length} form(s)`);
 }
@@ -180,7 +192,7 @@ async function stageGenerate(id: string): Promise<void> {
   const plan = await readJson(path.join(dir, 'plan.json'), TestPlan, 'plan');
   const data = await readJson(path.join(dir, 'testdata.json'), TestDataSet, 'data');
 
-  const specs = await generateSpecs(plan, inventory, data, makeLlm(), { allowWrites: project.allowWrites }, log);
+  const specs = await generateSpecs(plan, inventory, data, makeLlm('generate'), { allowWrites: project.allowWrites }, log);
   for (const file of specs) await writeGenerated(dir, file.relativePath, file.content);
 
   await writeGenerated(dir, 'fixtures/testdata.ts', renderFixtures(data, project.allowWrites));
