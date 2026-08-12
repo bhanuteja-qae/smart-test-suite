@@ -1,0 +1,310 @@
+import type { ApiEndpoint, FieldModel, FormModel, PageNode, SelectorCandidate, SiteInventory } from '../types/site.js';
+
+/**
+ * Token budgeting and inventory compaction.
+ *
+ * Everything here is heuristic: the point is to keep a prompt comfortably under a
+ * provider's context window without pulling in a tokenizer dependency.
+ */
+
+/**
+ * Bytes-per-token approximation.
+ *
+ * English prose on BPE tokenizers (cl100k/o200k and the Llama family) averages
+ * ~4 characters per token; JSON with lots of punctuation and short keys is denser,
+ * closer to ~3. We use 4 and treat the result as a lower bound, which is why
+ * callers should leave headroom (the pipeline budgets against `contextBudget`,
+ * which is itself well under the model's real window).
+ */
+export const CHARS_PER_TOKEN = 4;
+
+/** Approximate token count of a string. Never returns a negative number. */
+export function estimateTokens(text: string): number {
+  if (text.length === 0) return 0;
+  return Math.ceil(text.length / CHARS_PER_TOKEN);
+}
+
+/** Approximate token count of a value once serialised as compact JSON. */
+export function estimateJsonTokens(value: unknown): number {
+  try {
+    return estimateTokens(JSON.stringify(value) ?? '');
+  } catch {
+    return estimateTokens(String(value));
+  }
+}
+
+/**
+ * Split pages across as few LLM calls as possible without ever splitting a page.
+ *
+ * Cost is the page's compact-JSON token estimate. A single page larger than the
+ * budget is not droppable, so it is emitted alone in its own chunk — the caller is
+ * responsible for summarising harder if that is still too big.
+ *
+ * Returns `[]` for an empty input.
+ */
+export function chunkPages(
+  pages: readonly PageNode[],
+  budget: number,
+  costOf: (page: PageNode) => number = estimateJsonTokens,
+): PageNode[][] {
+  if (!Number.isFinite(budget) || budget <= 0) {
+    throw new RangeError(`chunkPages budget must be a positive number, got ${budget}`);
+  }
+  if (pages.length === 0) return [];
+
+  const chunks: PageNode[][] = [];
+  let current: PageNode[] = [];
+  let used = 0;
+
+  for (const page of pages) {
+    const cost = costOf(page);
+    if (current.length > 0 && used + cost > budget) {
+      chunks.push(current);
+      current = [];
+      used = 0;
+    }
+    current.push(page);
+    used += cost;
+  }
+
+  if (current.length > 0) chunks.push(current);
+  return chunks;
+}
+
+/* ------------------------------------------------------------------ *
+ * Compaction
+ * ------------------------------------------------------------------ */
+
+/** Headings kept per page in the compact summary. */
+const MAX_HEADINGS = 12;
+/** Interactive locators kept per page. */
+const MAX_INTERACTIVE = 15;
+/** Select/radio options kept per field. */
+const MAX_OPTIONS = 12;
+/** Selector candidates kept per element, best priority first. */
+const MAX_SELECTORS = 3;
+/** Character cap on any single free-text value we forward to the model. */
+const MAX_TEXT = 120;
+
+export interface HeadingSummary {
+  level: number;
+  text: string;
+}
+
+export interface PageSummary {
+  url: string;
+  routePattern: string;
+  title: string;
+  statusCode: number;
+  depth: number;
+  discoveredVia: PageNode['discoveredVia'];
+  headings: HeadingSummary[];
+  /** ARIA landmarks — the closest thing the crawler records to "nav". */
+  landmarks: string[];
+  formCount: number;
+  mutatingFormCount: number;
+  interactiveCount: number;
+  consoleErrorCount: number;
+  failedRequestCount: number;
+}
+
+export interface EndpointSummary {
+  method: ApiEndpoint['method'];
+  urlPattern: string;
+  source: ApiEndpoint['source'];
+  requiresAuth: boolean;
+  mutating: boolean;
+  responseStatus: number | null;
+}
+
+export interface InventorySummary {
+  projectId: string;
+  seedUrl: string;
+  crawledAt: string;
+  techSignals: string[];
+  robotsTxtFound: boolean;
+  openApiSpecUrl: string | null;
+  sitemapUrlCount: number;
+  stats: SiteInventory['stats'];
+  totals: {
+    pages: number;
+    forms: number;
+    mutatingForms: number;
+    endpoints: number;
+    mutatingEndpoints: number;
+    pagesWithConsoleErrors: number;
+  };
+  pages: PageSummary[];
+  endpoints: EndpointSummary[];
+}
+
+/**
+ * The compact form prompt 01 consumes: urls, titles, headings, landmarks, form
+ * counts, tech signals and endpoint patterns. Deliberately drops selectors,
+ * screenshots, web vitals and outbound link lists — prompt 01 profiles the site,
+ * it does not write code.
+ */
+export function summariseInventory(inv: SiteInventory): InventorySummary {
+  const forms = inv.pages.flatMap((p) => p.forms);
+  return {
+    projectId: inv.projectId,
+    seedUrl: inv.seedUrl,
+    crawledAt: inv.crawledAt,
+    techSignals: inv.techSignals,
+    robotsTxtFound: inv.robotsTxtFound,
+    openApiSpecUrl: inv.openApiSpecUrl,
+    sitemapUrlCount: inv.sitemapUrls.length,
+    stats: inv.stats,
+    totals: {
+      pages: inv.pages.length,
+      forms: forms.length,
+      mutatingForms: forms.filter((f) => f.mutating).length,
+      endpoints: inv.endpoints.length,
+      mutatingEndpoints: inv.endpoints.filter((e) => e.mutating).length,
+      pagesWithConsoleErrors: inv.pages.filter((p) => p.consoleErrors.length > 0).length,
+    },
+    pages: inv.pages.map(summarisePage),
+    endpoints: inv.endpoints.map(summariseEndpoint),
+  };
+}
+
+export function summarisePage(page: PageNode): PageSummary {
+  return {
+    url: page.url,
+    routePattern: page.routePattern,
+    title: clip(page.title),
+    statusCode: page.statusCode,
+    depth: page.depth,
+    discoveredVia: page.discoveredVia,
+    headings: page.headings.slice(0, MAX_HEADINGS).map((h) => ({ level: h.level, text: clip(h.text) })),
+    landmarks: page.landmarks,
+    formCount: page.forms.length,
+    mutatingFormCount: page.forms.filter((f) => f.mutating).length,
+    interactiveCount: page.interactive.length,
+    consoleErrorCount: page.consoleErrors.length,
+    failedRequestCount: page.failedRequests.length,
+  };
+}
+
+export function summariseEndpoint(endpoint: ApiEndpoint): EndpointSummary {
+  return {
+    method: endpoint.method,
+    urlPattern: endpoint.urlPattern,
+    source: endpoint.source,
+    requiresAuth: endpoint.requiresAuth,
+    mutating: endpoint.mutating,
+    responseStatus: endpoint.responseStatus,
+  };
+}
+
+export interface SelectorSummary {
+  strategy: SelectorCandidate['strategy'];
+  expression: string;
+  priority: number;
+  matchCount: number;
+}
+
+export interface FieldSummary {
+  name: string;
+  label: string | null;
+  type: string;
+  required: boolean;
+  placeholder: string | null;
+  constraints: Record<string, string>;
+  options: { value: string; label: string }[];
+  selectors: SelectorSummary[];
+}
+
+export interface FormSummary {
+  id: string;
+  name: string | null;
+  action: string | null;
+  method: string;
+  mutating: boolean;
+  submit: SelectorSummary | null;
+  fields: FieldSummary[];
+}
+
+export interface PageDetail extends PageSummary {
+  forms: FormSummary[];
+  interactive: SelectorSummary[];
+  consoleErrors: string[];
+}
+
+/**
+ * Per-page detail for prompt 02 (planning) and prompt 04 (UI codegen): the compact
+ * summary plus forms, fields and the ranked selector candidates codegen is allowed
+ * to use. Selectors are sorted best-first and capped so one page cannot dominate
+ * the prompt.
+ */
+export function summarisePageDetail(page: PageNode): PageDetail {
+  return {
+    ...summarisePage(page),
+    forms: page.forms.map(summariseForm),
+    interactive: bestSelectors(page.interactive, MAX_INTERACTIVE),
+    consoleErrors: page.consoleErrors.slice(0, 10).map((e) => clip(e, 200)),
+  };
+}
+
+export function summariseForm(form: FormModel): FormSummary {
+  return {
+    id: form.id,
+    name: form.name,
+    action: form.action,
+    method: form.method,
+    mutating: form.mutating,
+    submit: form.submit === null ? null : summariseSelector(form.submit),
+    fields: form.fields.map(summariseField),
+  };
+}
+
+export function summariseField(field: FieldModel): FieldSummary {
+  return {
+    name: field.name,
+    label: field.label === null ? null : clip(field.label),
+    type: field.type,
+    required: field.required,
+    placeholder: field.placeholder === null ? null : clip(field.placeholder),
+    constraints: field.constraints,
+    options: field.options.slice(0, MAX_OPTIONS).map((o) => ({ value: clip(o.value), label: clip(o.label) })),
+    selectors: bestSelectors(field.selectors, MAX_SELECTORS),
+  };
+}
+
+/** Lowest `priority` first (1 = getByRole), then fewest matches (1 is ideal). */
+export function bestSelectors(candidates: readonly SelectorCandidate[], limit = MAX_SELECTORS): SelectorSummary[] {
+  return [...candidates]
+    .sort((a, b) => a.priority - b.priority || a.matchCount - b.matchCount)
+    .slice(0, limit)
+    .map(summariseSelector);
+}
+
+function summariseSelector(candidate: SelectorCandidate): SelectorSummary {
+  return {
+    strategy: candidate.strategy,
+    expression: candidate.expression,
+    priority: candidate.priority,
+    matchCount: candidate.matchCount,
+  };
+}
+
+/**
+ * Every selector expression on a page, deduplicated — the "candidate list" prompts
+ * 04 and 06 are forbidden from straying outside.
+ */
+export function selectorCatalogue(page: PageNode): string[] {
+  const seen = new Set<string>();
+  for (const candidate of page.interactive) seen.add(candidate.expression);
+  for (const form of page.forms) {
+    if (form.submit !== null) seen.add(form.submit.expression);
+    for (const field of form.fields) {
+      for (const candidate of field.selectors) seen.add(candidate.expression);
+    }
+  }
+  return [...seen];
+}
+
+function clip(text: string, max = MAX_TEXT): string {
+  const collapsed = text.replace(/\s+/g, ' ').trim();
+  return collapsed.length <= max ? collapsed : `${collapsed.slice(0, max)}...`;
+}
