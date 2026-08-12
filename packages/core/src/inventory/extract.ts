@@ -883,6 +883,15 @@ export function inPageExtract(): ExtractedPage {
 
   function buildInteractive(): SelectorCandidate[] {
     const selector = [
+      // Headings are not interactive, but they are the single most valuable
+      // thing to assert on ("the page loaded and shows its title"). Codegen may
+      // only use selectors that appear here, so omitting them made the entire
+      // smoke-test category impossible to generate. h4-h6 are left out: rarely
+      // worth asserting and they bloat the candidate list.
+      'h1',
+      'h2',
+      'h3',
+      '[role="heading"]',
       'a[href]',
       'button',
       'input[type="button"]',

@@ -53,7 +53,10 @@ export const PageNode = z.object({
   headings: z.array(z.object({ level: z.number().int().min(1).max(6), text: z.string() })),
   landmarks: z.array(z.string()).default([]),
   forms: z.array(FormModel).default([]),
-  /** Interactive elements worth asserting on: buttons, links, tabs, dialogs. */
+  /**
+   * The selector candidates codegen is allowed to use on this page: headings
+   * (the primary assertion targets) plus buttons, links, tabs and dialogs.
+   */
   interactive: z.array(SelectorCandidate).default([]),
   outboundLinks: z.array(z.string()).default([]),
   consoleErrors: z.array(z.string()).default([]),

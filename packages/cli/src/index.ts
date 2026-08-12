@@ -111,9 +111,11 @@ function makeLlm(): LlmClient {
 async function linkNodeModules(dir: string): Promise<void> {
   const target = path.join(dir, 'node_modules');
   if (existsSync(target)) return;
+  // .../node_modules/@playwright/test/package.json -> .../node_modules
+  // Three levels: strip package.json, then `test`, then the `@playwright` scope.
   const require = createRequire(import.meta.url);
   const playwrightPkg = require.resolve('@playwright/test/package.json');
-  const nodeModules = path.dirname(path.dirname(playwrightPkg));
+  const nodeModules = path.dirname(path.dirname(path.dirname(playwrightPkg)));
   try {
     await symlink(nodeModules, target, 'dir');
     log('info', `linked node_modules -> ${nodeModules}`);
@@ -196,8 +198,10 @@ function stageTest(id: string, extra: string[]): Promise<number> {
   if (!existsSync(path.join(dir, 'playwright.config.ts'))) {
     fail('no playwright.config.ts — run the generate stage first');
   }
+  // `@playwright/test` does not list ./cli.js in its exports map, so resolving
+  // the subpath directly throws. Locate the package root and join the file.
   const require = createRequire(import.meta.url);
-  const playwrightCli = require.resolve('@playwright/test/cli.js');
+  const playwrightCli = path.join(path.dirname(require.resolve('@playwright/test/package.json')), 'cli.js');
   log('info', `running playwright in ${dir}`);
 
   return new Promise((resolve) => {
