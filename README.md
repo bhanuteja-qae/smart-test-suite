@@ -147,10 +147,19 @@ server API including project creation, the run queue spawning the CLI as a child
 process, level-tagged log capture, artifact serving, and path-traversal
 rejection.
 
+**The fixtures contract is verified by compilation:** a spec written to prompt
+04's exact skeleton typechecks against a generated `fixtures/testdata.ts` under
+`strict` + `noUncheckedIndexedAccess` — `test`, `testdata` and the `allowWrites`
+fixture all line up, and `testdata.contactForm.valid[0].values.name` resolves
+without a non-null assertion. That suite then **executed** against a live site:
+the read-only test passed and the mutating test skipped itself because
+`allowWrites` was false, which is the write-gate working at run time rather than
+just on paper.
+
 **Not yet verified:** the four LLM-backed stages have never run against a real
-provider — they need an API key. The Docker image has not been built (no daemon
-was available in the environment it was developed in). No generated suite has
-been executed against a real site yet.
+provider — they need an API key, so no *model-authored* spec has been generated
+or run. The Docker image has not been built (no daemon was available in the
+environment it was developed in).
 
 **Known limitations:** network capture only records requests the browser makes
 during navigation, so endpoints behind a button click are missed — the crawler
