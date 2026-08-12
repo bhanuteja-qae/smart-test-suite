@@ -12,6 +12,7 @@
     "start": "node dist/index.js"
   },
   "dependencies": {
+    "@playwright/test": "1.62.1",
     "@sts/core": "workspace:*",
     "zod": "^3.24.0"
   },

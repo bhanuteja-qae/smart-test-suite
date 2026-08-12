@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import fastifyStatic from '@fastify/static';
 import Fastify from 'fastify';
-import type { FastifyInstance, FastifyServerOptions } from 'fastify';
+import type { FastifyError, FastifyInstance, FastifyServerOptions } from 'fastify';
 import { ZodError } from 'zod';
 import { fail, formatZodError } from './http.js';
 import { InvalidProjectIdError, PathEscapeError, dataDir } from './paths.js';
@@ -36,7 +36,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     bodyLimit: 2 * 1024 * 1024,
   });
 
-  app.setErrorHandler((error, request, reply) => {
+  app.setErrorHandler((error: FastifyError, request, reply) => {
     if (error instanceof InvalidProjectIdError || error instanceof PathEscapeError) {
       return fail(reply, 400, 'invalid_path', error.message);
     }

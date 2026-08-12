@@ -1,4 +1,4 @@
-import type { ZodError, ZodSchema } from 'zod';
+import type { ZodError, ZodType, ZodTypeDef } from 'zod';
 import type { LlmConfig } from '../types/config.js';
 
 /**
@@ -188,9 +188,13 @@ export class LlmClient {
    * asked again, up to `config.maxRetries` extra times. Still failing throws
    * {@link LlmValidationError}.
    */
+  // `ZodType<T, ZodTypeDef, unknown>` rather than `ZodSchema<T>`: the latter also
+  // binds T to the schema's *input* type, which for any schema using `.default()`
+  // makes every defaulted field optional in the result. We always want the parsed
+  // output type, where defaults have been applied.
   async completeJson<T>(
     messages: readonly LlmMessage[],
-    schema: ZodSchema<T>,
+    schema: ZodType<T, ZodTypeDef, unknown>,
     opts: CompleteJsonOptions = {},
   ): Promise<T> {
     const { useResponseFormat = true, ...rest } = opts;
