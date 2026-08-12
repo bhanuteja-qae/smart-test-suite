@@ -1,0 +1,23 @@
+{
+  "name": "smart-test-suite",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AI-assisted Playwright test generator. Point it at any URL; get a reviewable TypeScript test suite.",
+  "engines": {
+    "node": ">=22"
+  },
+  "packageManager": "pnpm@10.28.0",
+  "scripts": {
+    "build": "pnpm -r --filter=./packages/core build && pnpm -r --filter=./packages/cli build && pnpm -r --filter=./packages/server build && pnpm --filter=./packages/web build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "dev:server": "pnpm --filter=@sts/server dev",
+    "dev:web": "pnpm --filter=@sts/web dev",
+    "cli": "pnpm --filter=@sts/cli start"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.0",
+    "vitest": "^2.1.0"
+  }
+}
