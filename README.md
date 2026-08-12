@@ -156,9 +156,18 @@ the read-only test passed and the mutating test skipped itself because
 `allowWrites` was false, which is the write-gate working at run time rather than
 just on paper.
 
-**Not yet verified:** the four LLM-backed stages have never run against a real
-provider — they need an API key, so no *model-authored* spec has been generated
-or run. The Docker image has not been built (no daemon was available in the
+**All six stages have run end to end against a stub provider.** A local
+OpenAI-compatible server returned hand-authored responses, so the real HTTP
+client, prompt rendering, JSON extraction, Zod validation, chunking, spec
+validator, marker merge and file writing all executed. Result: 4 cases planned,
+4 spec files generated, suite runs 3 passed / 1 skipped — the skip being the
+mutating case correctly gated by `allowWrites=false`. The validator was
+confirmed doing its job: it rejected a spec using an unlisted selector, retried
+once, then dropped and recorded the case.
+
+**Not yet verified:** no *real model* has driven the pipeline, so prompt quality
+— whether a given model actually respects the selector and marker rules — is
+unmeasured. The Docker image has not been built (no daemon was available in the
 environment it was developed in).
 
 **Known limitations:** network capture only records requests the browser makes
