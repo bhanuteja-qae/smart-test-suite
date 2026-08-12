@@ -74,6 +74,8 @@ export async function crawl(opts: CrawlOptions): Promise<SiteInventory> {
   // ------------------------------------------------------------------ browser
   let browser: Browser | null = null;
   let context: BrowserContext | null = null;
+  /** Set if the crawl loop threw; decided on after cleanup. */
+  let aborted: unknown = null;
   const pages: PageNode[] = [];
   const techSignals = new Set<string>();
   const capture = new ApiCapture({ onLog });
@@ -184,10 +186,32 @@ export async function crawl(opts: CrawlOptions): Promise<SiteInventory> {
     openApiSpecUrl = probe.specUrl;
     openApiEndpoints = probe.endpoints;
   } catch (error) {
+    aborted = error;
     onLog('error', `crawl: aborted — ${describeError(error)}`);
   } finally {
     if (context !== null) await context.close().catch(() => undefined);
     if (browser !== null) await browser.close().catch(() => undefined);
+  }
+
+  // A crawl that captured nothing produced no usable artifact, so it must fail
+  // rather than write an empty inventory that later stages would treat as real.
+  // A partial crawl is kept: the pages already captured are worth planning against.
+  if (aborted !== null) {
+    if (pages.length === 0) throw aborted;
+    onLog(
+      'warn',
+      `crawl: stopped early after an error; keeping the ${pages.length} page(s) already captured`,
+    );
+  }
+
+  // Reaching the end with nothing captured — every navigation failed, or the seed
+  // itself was unreachable — is a failed crawl, not an empty one. Returning here
+  // would write an inventory that later stages would treat as a real, empty site.
+  if (pages.length === 0) {
+    throw new Error(
+      `crawl captured no pages from ${seedUrl} (${pagesSkipped} skipped). ` +
+        'The seed URL may be unreachable, blocked by robots.txt, or excluded by policy.',
+    );
   }
 
   const endpoints = mergeEndpoints(capture.list(), openApiEndpoints);

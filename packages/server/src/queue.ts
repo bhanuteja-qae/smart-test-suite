@@ -303,9 +303,14 @@ export class RunQueue {
       for (const part of parts) {
         const line = part.replace(/\r$/, '');
         if (line.trim().length === 0) continue;
-        const text = truncate(line, MAX_LINE_LENGTH);
+        // The CLI emits `[level] message`. Lift that level onto the record and
+        // drop the prefix, so the dashboard colour-codes debug/warn correctly
+        // instead of showing every stdout line as info and double-prefixing it.
+        const tagged = /^\[(debug|info|warn|error)\]\s(.*)$/s.exec(line);
+        const text = truncate(tagged?.[2] ?? line, MAX_LINE_LENGTH);
+        const lineLevel = (tagged?.[1] as LogLevel | undefined) ?? level;
         job.lastLine = text;
-        this.#log(job.options.runId, level, text);
+        this.#log(job.options.runId, lineLevel, text);
       }
     });
     stream.on('error', (error: Error) => {

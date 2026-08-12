@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
-import { rmSync } from 'node:fs';
+import { rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { AuthConfig, CrawlPolicy, ProjectConfig } from '@sts/core/types';
@@ -15,6 +16,20 @@ import {
 import { fail, formatZodError, takeProject, takeProjectId } from '../http.js';
 import { ensureProjectDirs, projectDir } from '../paths.js';
 import { getQueue } from '../queue.js';
+
+/**
+ * Mirror the config into the project directory. The CLI reads project.json from
+ * the mounted volume rather than the database, so it stays runnable standalone
+ * and the config sits next to the tests it produced, where the user can see it.
+ * The database row remains the source of truth for the API.
+ */
+function writeProjectFile(config: ProjectConfig): void {
+  writeFileSync(
+    path.join(projectDir(config.id), 'project.json'),
+    `${JSON.stringify(config, null, 2)}\n`,
+    'utf8',
+  );
+}
 
 /**
  * Create payload: ProjectConfig minus the two server-assigned fields.
@@ -93,6 +108,7 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
 
     ensureProjectDirs(config.id);
     insertProject(config);
+    writeProjectFile(config);
 
     return reply.status(201).header('location', `/api/projects/${config.id}`).send(config);
   });
@@ -135,7 +151,9 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
       );
     }
 
-    return updateProject(merged.data);
+    const saved = updateProject(merged.data);
+    writeProjectFile(merged.data);
+    return saved;
   });
 
   app.delete<{ Params: { id: string } }>('/projects/:id', async (request, reply) => {

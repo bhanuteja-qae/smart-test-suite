@@ -1,7 +1,7 @@
 # Both stages use the Playwright base so native modules (better-sqlite3) are
 # compiled against exactly the Node that will run them, and the browsers are
 # already present in the runtime layer.
-FROM mcr.microsoft.com/playwright:v1.62.1-noble AS build
+FROM mcr.microsoft.com/playwright:v1.56.0-noble AS build
 WORKDIR /app
 RUN corepack enable && corepack prepare pnpm@10.28.0 --activate
 
@@ -16,7 +16,7 @@ RUN pnpm install --no-frozen-lockfile
 COPY . .
 RUN pnpm build
 
-FROM mcr.microsoft.com/playwright:v1.62.1-noble
+FROM mcr.microsoft.com/playwright:v1.56.0-noble
 WORKDIR /app
 ENV NODE_ENV=production \
     DATA_DIR=/data \
