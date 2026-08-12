@@ -1,0 +1,166 @@
+import type { LogFn } from '../crawler/crawl.js';
+import type { LlmClient } from '../llm/client.js';
+import { chunkPages, estimateJsonTokens, summarisePageDetail } from '../llm/chunk.js';
+import { render } from '../llm/prompts.js';
+import { TestPlan, type SiteProfile, type TestCase } from '../types/plan.js';
+import type { PageNode, SiteInventory } from '../types/site.js';
+
+/**
+ * Stage 2: decide what is worth testing (prompt `02-plan-testcases.md`).
+ *
+ * The inventory is batched with {@link chunkPages} so a large crawl never
+ * overflows the context budget, one LLM call per batch. Per-batch plans are
+ * merged into a single {@link TestPlan}: case ids are made unique, cases that
+ * target a route the crawl never saw are demoted to `outOfScope`, and
+ * `outOfScope` entries are de-duplicated.
+ *
+ * `allowWrites` is passed through to the prompt but never filters the plan:
+ * mutating cases stay in it and are emitted as `test.skip(!allowWrites, ...)`
+ * by codegen, so turning writes on later needs no re-plan.
+ */
+
+export interface PlanOptions {
+  /** Whether this project is allowed to submit forms / issue non-GET requests. */
+  allowWrites: boolean;
+}
+
+/** Headroom left for the model's own answer. */
+const RESPONSE_RESERVE_TOKENS = 8_000;
+/** Headroom for the prompt's fixed instruction text. */
+const INSTRUCTION_RESERVE_TOKENS = 2_000;
+/** Never batch below this, however small the configured budget is. */
+const MIN_CHUNK_BUDGET_TOKENS = 2_000;
+
+export async function planTests(
+  inv: SiteInventory,
+  profile: SiteProfile,
+  llm: LlmClient,
+  opts: PlanOptions,
+  onLog: LogFn,
+): Promise<TestPlan> {
+  const generatedAt = new Date().toISOString();
+
+  if (inv.pages.length === 0) {
+    onLog('warn', 'plan: inventory contains no pages; nothing to plan');
+    return {
+      projectId: inv.projectId,
+      generatedAt,
+      model: llm.config.model,
+      cases: [],
+      outOfScope: [{ item: 'every page', reason: 'The crawl produced an empty inventory.' }],
+    };
+  }
+
+  const budget = chunkBudget(llm.config.contextBudget, profile);
+  const chunks = chunkPages(inv.pages, budget, (page: PageNode) => estimateJsonTokens(summarisePageDetail(page)));
+  onLog(
+    'info',
+    `plan: ${inv.pages.length} page(s) across ${chunks.length} batch(es) ` +
+      `(budget ${budget} tokens, allowWrites=${String(opts.allowWrites)})`,
+  );
+
+  const cases: TestCase[] = [];
+  const outOfScope: TestPlan['outOfScope'] = [];
+  const usedIds = new Set<string>();
+  const knownRoutes = new Set(inv.pages.map((p) => p.routePattern));
+
+  for (const [index, chunk] of chunks.entries()) {
+    const label = `batch ${index + 1}/${chunks.length}`;
+    onLog('info', `plan: ${label} — ${chunk.length} page(s)`);
+
+    const prompt = await render('02-plan-testcases', {
+      projectId: inv.projectId,
+      generatedAt,
+      model: llm.config.model,
+      allowWrites: opts.allowWrites,
+      siteProfile: profile,
+      pages: chunk.map(summarisePageDetail),
+    });
+
+    const partial = await llm.completeJson([{ role: 'user', content: prompt }], TestPlan);
+
+    for (const testCase of partial.cases) {
+      if (!knownRoutes.has(testCase.targetPage)) {
+        onLog(
+          'warn',
+          `plan: dropping case "${testCase.id}" — targetPage ${testCase.targetPage} is not in the inventory`,
+        );
+        outOfScope.push({
+          item: testCase.title,
+          reason: `Planned against ${testCase.targetPage}, a route the crawl never saw.`,
+        });
+        continue;
+      }
+      const id = uniqueId(testCase.id, usedIds, cases.length);
+      if (id !== testCase.id) {
+        onLog('warn', `plan: case id "${testCase.id}" already used; renumbered to "${id}"`);
+      }
+      cases.push({ ...testCase, id });
+    }
+
+    outOfScope.push(...partial.outOfScope);
+    onLog('info', `plan: ${label} produced ${partial.cases.length} case(s)`);
+  }
+
+  const merged: TestPlan = {
+    projectId: inv.projectId,
+    generatedAt,
+    model: llm.config.model,
+    cases,
+    outOfScope: dedupeOutOfScope(outOfScope),
+  };
+
+  const mutating = cases.filter((c) => c.mutating).length;
+  onLog(
+    'info',
+    `plan: ${cases.length} case(s) total (${mutating} mutating${opts.allowWrites ? '' : ', all will be skipped'}), ` +
+      `${merged.outOfScope.length} out-of-scope note(s)`,
+  );
+  return merged;
+}
+
+/** Per-batch page budget: the context budget minus profile, instructions and answer. */
+export function chunkBudget(contextBudget: number, profile: SiteProfile): number {
+  const overhead = estimateJsonTokens(profile) + RESPONSE_RESERVE_TOKENS + INSTRUCTION_RESERVE_TOKENS;
+  return Math.max(MIN_CHUNK_BUDGET_TOKENS, contextBudget - overhead);
+}
+
+/**
+ * Case ids delimit generated code blocks, so a collision across batches would
+ * make one block overwrite another. Collisions get a `-2`, `-3`, ... suffix;
+ * an unusable id is replaced with a positional one.
+ */
+function uniqueId(raw: string, used: Set<string>, index: number): string {
+  const base = slugify(raw) || `case-${index + 1}`;
+  if (!used.has(base)) {
+    used.add(base);
+    return base;
+  }
+  for (let n = 2; ; n += 1) {
+    const candidate = `${base}-${n}`;
+    if (!used.has(candidate)) {
+      used.add(candidate);
+      return candidate;
+    }
+  }
+}
+
+function slugify(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+function dedupeOutOfScope(entries: TestPlan['outOfScope']): TestPlan['outOfScope'] {
+  const seen = new Set<string>();
+  const out: TestPlan['outOfScope'] = [];
+  for (const entry of entries) {
+    const key = `${entry.item.trim().toLowerCase()}::${entry.reason.trim().toLowerCase()}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(entry);
+  }
+  return out;
+}
