@@ -41,9 +41,10 @@ import {
   renderFixtures,
   renderPageObject,
   renderPlaywrightConfig,
+  reviewScreenshots,
 } from '@sts/core';
 
-const STAGES = ['crawl', 'profile', 'plan', 'data', 'generate', 'test'] as const;
+const STAGES = ['crawl', 'profile', 'plan', 'data', 'generate', 'test', 'vision'] as const;
 type Stage = (typeof STAGES)[number];
 
 const DATA_DIR = process.env.DATA_DIR ?? '/data';
@@ -228,6 +229,47 @@ async function stageProfile(id: string): Promise<void> {
   log('info', `profile complete: ${profile.siteType}, ${profile.primaryUserJourneys.length} journey(s)`);
 }
 
+/**
+ * Stage 7 — look at the screenshots.
+ *
+ * Deliberately outside the main pipeline. It needs a vision-capable model, it
+ * costs image tokens, and — most importantly — **it produces nothing that can
+ * fail a build**, so gating the run on it would be meaningless. Run it when you
+ * want a human-readable read on how the site actually renders.
+ *
+ * Reads `inventory.json`, writes `visual.json`.
+ */
+async function stageVision(id: string): Promise<void> {
+  const dir = projectDir(id);
+  const inventory = await readJson(path.join(dir, 'inventory.json'), SiteInventory, 'crawl');
+
+  const report = await reviewScreenshots(
+    inventory,
+    await makeLlm('vision'),
+    {
+      dataDir: DATA_DIR,
+      pagesPerBatch: envInt('VISION_PAGES_PER_BATCH') ?? 4,
+      maxPages: envInt('VISION_MAX_PAGES'),
+      viewport: {
+        width: envInt('VISION_VIEWPORT_WIDTH') ?? 1280,
+        height: envInt('VISION_VIEWPORT_HEIGHT') ?? 720,
+      },
+    },
+    log,
+  );
+
+  await writeJson(path.join(dir, 'visual.json'), report);
+  const observations = report.pages.reduce((n, page) => n + page.observations.length, 0);
+  const covering = report.pages.filter((page) => page.adPlacement?.verdict === 'covers-content').length;
+  log(
+    'info',
+    `vision complete: ${report.pages.length} page(s), ${observations} observation(s), ` +
+      `${report.siteWidePatterns.length} site-wide pattern(s)` +
+      (covering > 0 ? `, ${covering} page(s) where advertising covers content` : ''),
+  );
+  log('info', 'vision: advisory only — nothing in visual.json fails a build');
+}
+
 async function stagePlan(id: string): Promise<void> {
   const project = await loadProject(id);
   const dir = projectDir(id);
@@ -375,9 +417,12 @@ async function main(): Promise<void> {
         `  plan      ask the LLM what to test             -> plan.json\n` +
         `  data      generate form test data              -> testdata.json\n` +
         `  generate  write specs, fixtures, page objects and playwright.config.ts\n` +
-        `  test      run the generated suite\n\n` +
+        `  test      run the generated suite\n` +
+        `  vision    show screenshots to a vision model       -> visual.json\n` +
+        `            advisory only; nothing it reports fails a build\n\n` +
         `Env: DATA_DIR, LLM_BASE_URL, LLM_API_KEY, LLM_MODEL, LLM_MODEL_<STAGE>,\n` +
-        `     LLM_CONTEXT_BUDGET, LLM_MAX_OUTPUT_TOKENS, LLM_TEMPERATURE\n`,
+        `     LLM_CONTEXT_BUDGET, LLM_MAX_OUTPUT_TOKENS, LLM_TEMPERATURE\n` +
+        `     VISION_PAGES_PER_BATCH, VISION_MAX_PAGES, VISION_VIEWPORT_WIDTH/HEIGHT\n`,
     );
     process.exit(stage === undefined && values['help'] !== true ? 1 : 0);
   }
@@ -402,6 +447,8 @@ async function main(): Promise<void> {
       return stageData(id);
     case 'generate':
       return stageGenerate(id);
+    case 'vision':
+      return stageVision(id);
     case 'test':
       process.exit(await stageTest(id, positionals.slice(1)));
   }

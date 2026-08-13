@@ -11,9 +11,49 @@ import type { LlmConfig } from '../types/config.js';
 
 export type LlmRole = 'system' | 'user' | 'assistant';
 
+/**
+ * A piece of a multimodal message.
+ *
+ * The OpenAI-compatible shape for images is
+ * `{ type: 'image_url', image_url: { url } }`, where `url` may be an `http(s)`
+ * address or a `data:` URI. Screenshots live on the local disk and no provider
+ * can fetch those, so this pipeline always sends base64 `data:` URIs. Every
+ * OpenAI-compatible endpoint worth using accepts them — Google AI Studio,
+ * OpenRouter and vLLM all do.
+ */
+export type LlmContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string; detail?: 'low' | 'high' | 'auto' } };
+
 export interface LlmMessage {
   role: LlmRole;
-  content: string;
+  /**
+   * A plain string for text-only messages — which is every message in every
+   * stage but `vision`, and is what providers without vision support expect to
+   * receive. Arrays are only used when an image is actually attached.
+   */
+  content: string | LlmContentPart[];
+}
+
+/** Wrap raw image bytes as a `data:` URI the chat API will accept. */
+export function imagePart(
+  bytes: Uint8Array,
+  mimeType = 'image/png',
+  detail: 'low' | 'high' | 'auto' = 'high',
+): LlmContentPart {
+  return {
+    type: 'image_url',
+    image_url: { url: `data:${mimeType};base64,${Buffer.from(bytes).toString('base64')}`, detail },
+  };
+}
+
+/** Text content of a message, whatever shape it arrived in. */
+export function messageText(message: LlmMessage): string {
+  if (typeof message.content === 'string') return message.content;
+  return message.content
+    .filter((part): part is { type: 'text'; text: string } => part.type === 'text')
+    .map((part) => part.text)
+    .join('\n');
 }
 
 export interface CompleteOptions {

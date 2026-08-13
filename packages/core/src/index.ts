@@ -7,3 +7,4 @@ export * from './planner/index.js';
 export * from './generator/index.js';
 export * from './heal/index.js';
 export * from './memory/index.js';
+export * from './vision/index.js';

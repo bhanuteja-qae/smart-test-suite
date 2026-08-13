@@ -22,6 +22,7 @@ export const BUILTIN_PROMPTS = [
   '04-write-ui-specs',
   '05-write-api-specs',
   '06-heal-selector',
+  '07-visual-review',
 ] as const;
 
 export type BuiltinPromptName = (typeof BUILTIN_PROMPTS)[number];
