@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Expanding menu</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 24px; }
+  h1 { font-size: 20px; }
+
+  .sidebar { width: 190px; }
+
+  /*
+    The seeded defect, and it is a real-world one rather than a contrivance.
+
+    The group header is given a fixed height sized for a single short word.
+    A longer label wraps to a second line, which overflows the box — and because
+    the submenu that follows is pulled up with a negative margin, that overflowed
+    second line lands directly on top of the first submenu item.
+
+    While the group is closed there is no submenu to collide with, so the page
+    measures perfectly clean. The defect exists only in the opened state.
+  */
+  .group-header {
+    height: 34px;
+    background: #6c757d;
+    color: #fff;
+    padding: 6px 10px;
+    box-sizing: border-box;
+    cursor: pointer;
+    font-weight: 600;
+  }
+
+  .submenu { display: none; margin-top: -18px; }
+  .submenu.open { display: block; }
+  .submenu a { display: block; padding: 8px 10px; background: #eee; }
+</style>
+</head>
+<body>
+<h1>Expanding menu fixture</h1>
+
+<div class="sidebar">
+  <!-- Short label: wraps to one line, never overflows. The control group here
+       is the negative case — opening it must produce no finding. -->
+  <div class="group-header" id="group-widgets">Widgets</div>
+  <div class="submenu" id="submenu-widgets">
+    <a href="/clean.html">Slider</a>
+    <a href="/clean.html">Progress</a>
+  </div>
+
+  <!-- Long label: wraps to a second line that overflows the fixed height and
+       lands on the first submenu item once the group is opened. -->
+  <div class="group-header" id="group-bookstore">Book Store Application</div>
+  <div class="submenu" id="submenu-bookstore">
+    <a href="/clean.html" id="link-login">Login</a>
+    <a href="/clean.html" id="link-profile">Profile</a>
+  </div>
+</div>
+
+<script>
+  for (const header of document.querySelectorAll('.group-header')) {
+    header.addEventListener('click', function () {
+      var submenu = this.nextElementSibling;
+      submenu.classList.toggle('open');
+    });
+  }
+</script>
+</body>
+</html>

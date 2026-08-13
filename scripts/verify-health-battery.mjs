@@ -55,6 +55,14 @@ const OCCLUSION_MUST_FIRE = ['content covered by a third-party frame'];
  */
 const OCCLUSION_MUST_ANNOTATE = ['viewport-overflow', 'clipped-text'];
 
+/**
+ * The expanding fixture is the interesting one. Its accordion is clean while
+ * shut and collides with its own submenu the moment it opens, so it proves the
+ * expanded pass finds something the initial pass structurally cannot.
+ */
+const EXPANDING_CLEAN_WHEN_SHUT = '— markup and layout';
+const EXPANDING_BROKEN_WHEN_OPEN = 'text rendered behind other text';
+
 const MIME = { '.html': 'text/html', '.png': 'image/png' };
 
 /**
@@ -87,7 +95,7 @@ function serve() {
   });
 }
 
-function pageNode(url, route) {
+function pageNode(url, route, interactive = []) {
   return {
     url,
     routePattern: route,
@@ -101,7 +109,7 @@ function pageNode(url, route) {
     interactions: [],
     landmarks: [],
     forms: [],
-    interactive: [],
+    interactive,
     outboundLinks: [],
     consoleErrors: [],
     failedRequests: [],
@@ -146,6 +154,17 @@ try {
       renderHealthBlock(testCase('clean', 'CLEAN'), pageNode(`${origin}/clean.html`, '/clean.html')),
       renderHealthBlock(testCase('dirty', 'DIRTY'), pageNode(`${origin}/dirty.html`, '/dirty.html')),
       renderHealthBlock(testCase('occluded', 'OCCLUDED'), pageNode(`${origin}/occluded.html?ad=${adOrigin}`, '/occluded.html')),
+      // No aria-expanded on this fixture, deliberately: demoqa's sidebar is
+      // plain divs with click handlers, and so is most of the web. The controls
+      // reach the check the way they would on a real site — as accessible names
+      // carried over from the crawl.
+      renderHealthBlock(
+        testCase('expanding', 'EXPANDING'),
+        pageNode(`${origin}/expanding.html`, '/expanding.html', [
+          { strategy: 'text', expression: "getByText('Book Store Application')", priority: 5, matchCount: 1, frame: null },
+          { strategy: 'text', expression: "getByText('Widgets')", priority: 5, matchCount: 1, frame: null },
+        ]),
+      ),
     ].join('\n\n'),
   );
   writeFileSync(
@@ -257,9 +276,10 @@ try {
   const clean = results.filter((r) => r.title.startsWith('CLEAN'));
   const dirty = results.filter((r) => r.title.startsWith('DIRTY'));
   const occluded = results.filter((r) => r.title.startsWith('OCCLUDED'));
+  const expanding = results.filter((r) => r.title.startsWith('EXPANDING'));
 
-  if (clean.length === 0 || dirty.length === 0 || occluded.length === 0) {
-    console.error(`battery: expected results for all three fixtures, got ${results.length}`);
+  if (clean.length === 0 || dirty.length === 0 || occluded.length === 0 || expanding.length === 0) {
+    console.error(`battery: expected results for all four fixtures, got ${results.length}`);
     process.exit(1);
   }
 
@@ -301,6 +321,48 @@ try {
     } else {
       failed = true;
       console.error(`MISSED — "${note}" was never reported on the occluded fixture`);
+    }
+  }
+  // Half four: the defect that only exists once a menu is open.
+  const shut = expanding.find((r) => r.title.includes(EXPANDING_CLEAN_WHEN_SHUT));
+  const opened = expanding.find((r) => r.title.includes('layout when menus are open'));
+
+  if (shut === undefined || opened === undefined) {
+    failed = true;
+    console.error(`MISSED — expected both a closed-state and an open-state layout test, got ${expanding.map((r) => r.title).join(', ')}`);
+  } else {
+    // This pair is the whole argument for the expanded pass. If the closed
+    // state also failed, the fixture is not isolating what it claims to.
+    if (shut.status === 'passed') {
+      console.log('ok  the collapsed menu measures clean — the defect is genuinely invisible at rest');
+    } else {
+      failed = true;
+      console.error('FIXTURE WRONG — the closed state already fails, so this proves nothing about expanding:');
+      console.error(shut.errors.replace(/^/gm, '    '));
+    }
+
+    if (opened.errors.includes(EXPANDING_BROKEN_WHEN_OPEN)) {
+      console.log('ok  opening the menu surfaces text rendered behind other text');
+      // Attribution matters as much as detection: a report that cannot say
+      // which control caused the collision leaves the reader no better off.
+      const blamesLongLabel = opened.errors.includes('after opening Book Store Application');
+      const blamesShortLabel = opened.errors.includes('after opening Widgets');
+      if (blamesLongLabel) {
+        console.log('ok  the finding names the control that caused it');
+      } else {
+        failed = true;
+        console.error('MISSED — the finding does not name which control was opened');
+      }
+      if (blamesShortLabel) {
+        failed = true;
+        console.error('FALSE POSITIVE — opening the short label, which fits its box, also reported a collision');
+      } else {
+        console.log('ok  opening the label that fits its container reported nothing');
+      }
+    } else {
+      failed = true;
+      console.error(`MISSED — "${EXPANDING_BROKEN_WHEN_OPEN}" did not fire after the menu was opened`);
+      console.error((opened.errors || '(no errors reported)').replace(/^/gm, '    '));
     }
   }
 } finally {

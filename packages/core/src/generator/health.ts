@@ -226,24 +226,76 @@ export function expectHealthy(
 /**
  * Layout: is the content the site rendered actually reachable?
  *
- * "Does this look right?" is a judgement and nothing here attempts it. "Is a
- * button covered by something the user cannot dismiss" is not a judgement — it
- * is a measurement, and \`document.elementFromPoint\` makes it exactly.
+ * "Does this look right?" is a judgement and nothing here attempts it. "Is this
+ * text sitting behind that text" is not a judgement — it is a measurement, and
+ * \`document.elementFromPoint\` makes it exactly. That function is the browser's
+ * own hit-testing: it answers "what would receive a click at this point". Ask it
+ * at the centre of a thing, and if the answer is not that thing or part of it,
+ * something is on top.
  *
- * The test is: for each interactive element, ask the browser what is on top at
- * that element's centre. If the answer is not the element or one of its own
- * descendants, something is over it. That is the same computation the browser
- * uses to route a click, so an element that fails this is an element the user
- * cannot click — not a matter of opinion, and not something the DOM alone shows.
+ * Two passes, because the second finds what the first cannot.
  *
- * Assertions here are narrow on purpose. Only occlusion *by a cross-origin
- * frame* is asserted, because an advertisement covering a navigation link is
- * unambiguous. Everything else — first-party overlaps, clipped text, off-screen
- * content — is annotated for a human, since a sticky header covering something
- * mid-scroll is usually a design decision rather than a defect.
+ * ## The initial pass
+ *
+ * {@link expectReachableContent} measures the page as it loads. This catches
+ * advertisements over navigation and elements overlapping at rest.
+ *
+ * ## The expanded pass
+ *
+ * {@link expectReachableAfterExpanding} clicks the page's disclosure controls
+ * and measures again in each state. This exists because collapsed markup lies:
+ * an accordion whose labels fit while shut can overflow and land on top of its
+ * own submenu the moment it opens, and no amount of looking at the closed page
+ * reveals it. It is the same lesson this project keeps relearning — a defect in
+ * a state nobody visited is a defect nobody finds.
+ *
+ * ## What is asserted, and what is merely reported
+ *
+ * Asserted, because neither is ever intentional:
+ *
+ * - a first-party control covered by a **cross-origin frame** — an advert over a
+ *   link, which the browser's hit-testing says the user cannot click;
+ * - **text rendered behind other text**, where the two runs are unrelated
+ *   elements and the collision is substantial.
+ *
+ * Reported only: overlaps between the site's own boxes, clipped labels,
+ * off-viewport content, tiny targets. A sticky header covering something
+ * mid-scroll is usually a decision, and a tool that fails those teaches people
+ * to stop reading its failures.
  */
-export async function expectReachableContent(page: Page, where: string, testInfo: TestInfo): Promise<void> {
-  const findings = await page.evaluate(() => {
+
+/** What one scan of a page's layout turned up. */
+export interface LayoutFindings {
+  /** Interactive elements covered by a cross-origin frame. Asserted. */
+  occludedByAd: string[];
+  /** Text runs sitting behind unrelated text. Asserted. */
+  textBehindText: string[];
+  /** Interactive elements covered by the site's own markup. Reported. */
+  occludedByOwnContent: string[];
+  overflowing: string[];
+  clipped: string[];
+  tinyTargets: string[];
+}
+
+const EMPTY_LAYOUT: LayoutFindings = {
+  occludedByAd: [],
+  textBehindText: [],
+  occludedByOwnContent: [],
+  overflowing: [],
+  clipped: [],
+  tinyTargets: [],
+};
+
+/**
+ * Measure the page exactly as it stands right now.
+ *
+ * Everything runs inside one \`evaluate\` so the measurements are all taken
+ * against a single, consistent layout. Measuring across several round trips
+ * risks the page reflowing between them and producing a report of a state that
+ * never existed.
+ */
+export async function scanLayout(page: Page): Promise<LayoutFindings> {
+  return page.evaluate(() => {
     const INTERACTIVE =
       'a[href], button, input:not([type="hidden"]), select, textarea, [role="button"], [role="link"], [role="tab"], [role="checkbox"], [tabindex]:not([tabindex="-1"])';
 
@@ -255,13 +307,24 @@ export async function expectReachableContent(page: Page, where: string, testInfo
       return \`\${tag}\${id}\${label === '' ? '' : \` "\${label}"\`}\`;
     };
 
+    const onScreen = (r: DOMRect): boolean =>
+      r.width >= 1 && r.height >= 1 && r.bottom > 0 && r.right > 0 && r.top < window.innerHeight && r.left < window.innerWidth;
+
+    const centreOf = (r: DOMRect): { x: number; y: number } => ({
+      x: Math.min(Math.max(r.left + r.width / 2, 1), window.innerWidth - 1),
+      y: Math.min(Math.max(r.top + r.height / 2, 1), window.innerHeight - 1),
+    });
+
+    /** Same subtree — an ancestor or descendant is never "covering" anything. */
+    const related = (a: Element, b: Element): boolean => a === b || a.contains(b) || b.contains(a);
+
     /**
      * Is this element an advertisement or another site's frame?
      *
      * A cross-origin iframe is the reliable signal — every ad network renders
      * into one. The class and id patterns are the well-known slot containers
-     * that wrap them, and they are matched on prefixes rather than substrings
-     * because a substring match on "ad" hits "address", "add" and "shadow".
+     * that wrap them, matched on prefixes rather than substrings, because a
+     * substring match on "ad" hits "address", "add" and "shadow".
      */
     const isForeign = (el: Element): boolean => {
       let node: Element | null = el;
@@ -276,12 +339,17 @@ export async function expectReachableContent(page: Page, where: string, testInfo
             }
           }
         }
-        const id = node.id;
-        if (/^(google_ads|div-gpt-ad|aswift_|adplus|carbonads)/.test(id)) return true;
+        if (/^(google_ads|div-gpt-ad|aswift_|adplus|carbonads)/.test(node.id)) return true;
         if (node.classList.contains('adsbygoogle')) return true;
         node = node.parentElement;
       }
       return false;
+    };
+
+    /** Rendered but invisible: excluded, because nothing can be "behind" it. */
+    const invisible = (el: Element): boolean => {
+      const style = getComputedStyle(el);
+      return style.visibility === 'hidden' || Number(style.opacity) < 0.1 || style.display === 'none';
     };
 
     const occludedByAd: string[] = [];
@@ -290,26 +358,95 @@ export async function expectReachableContent(page: Page, where: string, testInfo
 
     for (const el of Array.from(document.querySelectorAll(INTERACTIVE))) {
       const rect = el.getBoundingClientRect();
-      // Zero-size elements are hidden, not covered — a different question.
-      if (rect.width < 1 || rect.height < 1) continue;
-      // Only what is on screen right now. Anything below the fold would need a
-      // scroll first, and "covered after scrolling" is a different measurement.
-      if (rect.bottom <= 0 || rect.right <= 0) continue;
-      if (rect.top >= window.innerHeight || rect.left >= window.innerWidth) continue;
+      if (!onScreen(rect)) continue;
 
-      if (rect.width < 8 || rect.height < 8) tinyTargets.push(\`\${describe(el)} (\${Math.round(rect.width)}x\${Math.round(rect.height)}px)\`);
+      if (rect.width < 8 || rect.height < 8) {
+        tinyTargets.push(\`\${describe(el)} (\${Math.round(rect.width)}x\${Math.round(rect.height)}px)\`);
+      }
 
-      const x = Math.min(Math.max(rect.left + rect.width / 2, 1), window.innerWidth - 1);
-      const y = Math.min(Math.max(rect.top + rect.height / 2, 1), window.innerHeight - 1);
+      const { x, y } = centreOf(rect);
       const top = document.elementFromPoint(x, y);
-      if (top === null || top === el || el.contains(top) || top.contains(el)) continue;
-
+      if (top === null || related(top, el)) continue;
       // A <label> sitting over its own field is intentional, not occlusion.
       if (top.tagName === 'LABEL' && el.id !== '' && top.getAttribute('for') === el.id) continue;
 
       const line = \`\${describe(el)} is covered by \${describe(top)}\`;
       (isForeign(top) ? occludedByAd : occludedByOwnContent).push(line);
     }
+    /* ------------------------------------------------------------------ *
+     * Text on top of text
+     *
+     * Measured by comparing the *glyph* rectangles of two text runs, obtained
+     * from a Range rather than from the elements containing them. Two reasons,
+     * both learned the hard way:
+     *
+     * An element's box is usually far larger than its letters, so comparing
+     * element boxes reports collisions between things that visibly do not
+     * touch. A Range's client rects are the line boxes — where the letters
+     * actually are.
+     *
+     * And \`elementFromPoint\` cannot see this case at all. It hit-tests boxes,
+     * and text that has overflowed its container is by definition outside the
+     * box it belongs to — which is precisely the defect being looked for. A
+     * fixed-height menu header whose label wraps to a second line renders that
+     * line *below its own box*, on top of whatever follows; asking what is on
+     * top at those coordinates returns the wrong answer, or none.
+     * ------------------------------------------------------------------ */
+    const textBehindText: string[] = [];
+    const runs: Array<{ text: string; parent: Element; rect: DOMRect }> = [];
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+
+    for (let node = walker.nextNode(); node !== null && runs.length < 400; node = walker.nextNode()) {
+      const text = (node.textContent ?? '').replace(/\\s+/g, ' ').trim();
+      if (text.length < 2) continue;
+      const parent = node.parentElement;
+      if (parent === null) continue;
+      // Script and style contents are text nodes too, and are never rendered.
+      if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|TITLE)$/.test(parent.tagName)) continue;
+      if (invisible(parent)) continue;
+
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const rects = Array.from(range.getClientRects());
+      range.detach();
+      for (const rect of rects) {
+        if (onScreen(rect)) runs.push({ text, parent, rect });
+      }
+    }
+
+    const overlapArea = (a: DOMRect, b: DOMRect): number => {
+      const width = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+      const height = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+      return width > 0 && height > 0 ? width * height : 0;
+    };
+
+    for (let i = 0; i < runs.length && textBehindText.length < 12; i += 1) {
+      for (let j = i + 1; j < runs.length && textBehindText.length < 12; j += 1) {
+        const a = runs[i];
+        const b = runs[j];
+        if (a === undefined || b === undefined) continue;
+        // Nested or inline-sibling text within one block shares a line by
+        // design — \`<p>text <b>bold</b></p>\` is not a collision.
+        if (related(a.parent, b.parent)) continue;
+        // An advertisement on top is already reported as occlusion; saying it
+        // twice under two headings helps nobody.
+        if (isForeign(a.parent) || isForeign(b.parent)) continue;
+
+        const area = overlapArea(a.rect, b.rect);
+        if (area === 0) continue;
+        const smaller = Math.min(a.rect.width * a.rect.height, b.rect.width * b.rect.height);
+        // A grazing touch at a shared edge is rounding, not a defect. Requiring
+        // a third of the smaller run to be buried keeps this to real collisions.
+        if (smaller <= 0 || area / smaller < 0.3) continue;
+
+        textBehindText.push(
+          \`"\${a.text.slice(0, 36)}" (\${describe(a.parent)}) collides with "\${b.text.slice(0, 36)}" (\${describe(
+            b.parent,
+          )})\`,
+        );
+      }
+    }
+
 
     // Content wider than the window it was rendered into. The viewport is
     // configured by this project, so it is a declared fact rather than a guess.
@@ -329,8 +466,7 @@ export async function expectReachableContent(page: Page, where: string, testInfo
     const clipped: string[] = [];
     for (const el of Array.from(document.body.querySelectorAll('*'))) {
       if (el.children.length > 0) continue;
-      const text = (el.textContent ?? '').trim();
-      if (text === '') continue;
+      if ((el.textContent ?? '').trim() === '') continue;
       const style = getComputedStyle(el);
       if (style.overflow === 'visible' && style.overflowX === 'visible' && style.overflowY === 'visible') continue;
       if (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1) {
@@ -339,19 +475,18 @@ export async function expectReachableContent(page: Page, where: string, testInfo
       }
     }
 
-    return { occludedByAd, occludedByOwnContent, tinyTargets, overflowing, clipped };
+    return { occludedByAd, textBehindText, occludedByOwnContent, tinyTargets, overflowing, clipped };
   });
+}
 
-  // The one hard call. An advertisement sitting on top of a link or a button
-  // means the user cannot click it — the browser's own hit-testing says so.
-  expect
-    .soft(findings.occludedByAd, \`content covered by a third-party frame on \${where}\`)
-    .toEqual([]);
+/** Fold one scan's results into assertions and annotations. */
+function reportLayout(findings: LayoutFindings, where: string, testInfo: TestInfo): void {
+  // The two hard calls. An advert on top of a link means the user cannot click
+  // it; text on top of text means one of them cannot be read. Neither is ever
+  // somebody's intention.
+  expect.soft(findings.occludedByAd, \`content covered by a third-party frame on \${where}\`).toEqual([]);
+  expect.soft(findings.textBehindText, \`text rendered behind other text on \${where}\`).toEqual([]);
 
-  // Everything else is reported. A sticky header over mid-scroll content, a
-  // deliberately-truncated label, a decorative element running off the edge —
-  // these are usually decisions, and a tool that fails them teaches people to
-  // stop reading its failures.
   const notes: Array<[string, string[]]> = [
     ['overlap', findings.occludedByOwnContent],
     ['viewport-overflow', findings.overflowing],
@@ -363,6 +498,118 @@ export async function expectReachableContent(page: Page, where: string, testInfo
       testInfo.annotations.push({ type, description: \`\${where}: \${items.slice(0, 10).join(' | ')}\` });
     }
   }
+}
+
+/** Measure the page in the state it loads in. */
+export async function expectReachableContent(page: Page, where: string, testInfo: TestInfo): Promise<void> {
+  reportLayout(await scanLayout(page), where, testInfo);
+}
+
+/** How many disclosure controls one page is opened before we stop. */
+const MAX_EXPANSIONS = 10;
+
+/**
+ * Open the page's disclosure controls and measure the layout each time.
+ *
+ * Collapsed markup hides layout defects. A menu label that fits comfortably
+ * while its group is shut can overflow the moment the group opens and land on
+ * top of the submenu underneath it — and the closed page shows no sign of it.
+ * This is the same failure this project keeps meeting from a different angle:
+ * a defect in a state nobody visited is a defect nobody finds.
+ *
+ * Controls are chosen conservatively. \`aria-expanded\` and \`<summary>\` are
+ * unambiguous declarations that a thing opens something, so they are always
+ * safe. \`extraControls\` lets the generator add locators the crawl observed
+ * revealing content without navigating — the strongest evidence available,
+ * since it was watched rather than guessed at.
+ *
+ * The page is reloaded between controls. Opening five menus at once measures a
+ * state a user would rarely reach, and worse, makes it impossible to say which
+ * of the five caused a collision.
+ */
+export async function expectReachableAfterExpanding(
+  page: Page,
+  url: string,
+  where: string,
+  testInfo: TestInfo,
+  controlNames: readonly string[] = [],
+): Promise<void> {
+  const declared = page.locator('[aria-expanded="false"], summary, details:not([open]) > summary');
+  const declaredCount = Math.min(await declared.count(), MAX_EXPANSIONS);
+
+  const targets: Array<{ label: string; open: () => Promise<void> }> = [];
+  for (let index = 0; index < declaredCount; index += 1) {
+    targets.push({
+      label: \`disclosure #\${index + 1}\`,
+      open: async () => {
+        await declared.nth(index).click({ timeout: 5_000 });
+      },
+    });
+  }
+  for (const name of controlNames.slice(0, MAX_EXPANSIONS)) {
+    targets.push({
+      label: name,
+      open: async () => {
+        await page.getByText(name, { exact: true }).first().click({ timeout: 5_000 });
+      },
+    });
+  }
+
+  if (targets.length === 0) {
+    testInfo.annotations.push({
+      type: 'expanded-layout',
+      description: \`\${where}: no disclosure controls found — only the initial state was measured\`,
+    });
+    return;
+  }
+  if (targets.length >= MAX_EXPANSIONS) {
+    // Never let a cap read as full coverage.
+    testInfo.annotations.push({
+      type: 'expanded-layout',
+      description: \`\${where}: measuring the first \${MAX_EXPANSIONS} disclosure control(s); any beyond that are NOT covered\`,
+    });
+  }
+
+  const combined: LayoutFindings = { ...EMPTY_LAYOUT };
+  for (const target of targets) {
+    try {
+      await page.goto(url);
+      await settle(page);
+      await target.open();
+      // A disclosure usually animates. Waiting for the box to stop moving is
+      // the difference between measuring the final layout and measuring a
+      // frame somewhere in the middle of a transition.
+      await page.waitForFunction(
+        () => {
+          const key = '__stsLayoutSettle';
+          const store = window as unknown as Record<string, unknown>;
+          const now = document.body.scrollHeight + document.body.scrollWidth;
+          const previous = store[key];
+          store[key] = now;
+          return previous === now;
+        },
+        undefined,
+        { timeout: 5_000, polling: 120 },
+      ).catch(() => {});
+
+      const findings = await scanLayout(page);
+      for (const key of Object.keys(combined) as Array<keyof LayoutFindings>) {
+        for (const item of findings[key]) {
+          const line = \`after opening \${target.label}: \${item}\`;
+          if (!combined[key].includes(line)) combined[key].push(line);
+        }
+      }
+    } catch (error) {
+      // A control that will not open is not a layout finding. Note it and move
+      // on rather than failing a layout test for an unrelated reason.
+      testInfo.annotations.push({
+        type: 'expanded-layout',
+        description: \`\${where}: could not open \${target.label} — \${(error as Error).message.split('\\n')[0]}\`,
+      });
+    }
+  }
+
+  reportLayout(combined, \`\${where} (expanded)\`, testInfo);
 }
 
 /** Markup hygiene: is what rendered actually well-formed output? */
@@ -432,6 +679,45 @@ function evidenceComment(page: PageNode): string[] {
 }
 
 /**
+ * Controls worth opening on this page, by accessible name.
+ *
+ * Two sources, in order of how much they can be trusted.
+ *
+ * The crawl's own interaction sweep is the strong one: a control it operated
+ * that revealed something and did *not* navigate is, by observation, a
+ * disclosure. That is a fact rather than an inference, and this project's whole
+ * design rests on preferring the former.
+ *
+ * When the sweep has not run — it is off by default — fall back to the
+ * accessible names of non-link controls. A link is excluded because clicking it
+ * navigates, and the point here is to change the current page's layout rather
+ * than leave it. `aria-expanded` and `<summary>` need no list at all: the
+ * support module finds those itself, since the attribute *is* the declaration.
+ */
+export function disclosureControls(page: PageNode, limit = 8): string[] {
+  const observed = page.interactions
+    .filter((outcome) => outcome.skippedReason === null && !outcome.urlChanged && outcome.appeared.length > 0)
+    .map((outcome) => outcome.control);
+  if (observed.length > 0) return [...new Set(observed)].slice(0, limit);
+
+  const names: string[] = [];
+  for (const candidate of page.interactive) {
+    // Links navigate; buttons and headings toggle. Only the latter can reveal
+    // a layout defect on the page we are standing on.
+    if (/getByRole\('link'/.test(candidate.expression)) continue;
+    if (candidate.matchCount !== 1) continue;
+    const name =
+      /name:\s*'((?:[^'\\]|\\.)*)'/.exec(candidate.expression)?.[1] ??
+      /getBy(?:Text|Label|Placeholder)\('((?:[^'\\]|\\.)*)'/.exec(candidate.expression)?.[1];
+    if (name === undefined || name.trim() === '') continue;
+    const unescaped = name.replace(/\\'/g, "'");
+    if (!names.includes(unescaped)) names.push(unescaped);
+    if (names.length >= limit) break;
+  }
+  return names;
+}
+
+/**
  * Render the health block for one page: two tests inside one marker block.
  *
  * Split into two tests deliberately. Runtime failures and markup failures get
@@ -463,6 +749,20 @@ export function renderHealthBlock(testCase: TestCase, page: PageNode): string {
   lines.push('  // Is the content actually reachable, or is something sitting on top of it?');
   lines.push(`  await expectReachableContent(page, ${literal(path)}, testInfo);`);
   lines.push('});');
+  lines.push('');
+  lines.push('// Collapsed markup hides layout defects: a menu label that fits while its');
+  lines.push('// group is shut can overflow onto the submenu the moment it opens. The');
+  lines.push('// closed page shows no sign of it, so the page is measured again in each');
+  lines.push('// opened state.');
+  lines.push(`test(${literal(`${testCase.title} — layout when menus are open`)}, async ({ page }, testInfo) => {`);
+  lines.push(`  await page.goto(${literal(path)});`);
+  lines.push('  await settle(page);');
+  lines.push(
+    `  await expectReachableAfterExpanding(page, ${literal(path)}, ${literal(path)}, testInfo, ${JSON.stringify(
+      disclosureControls(page),
+    )});`,
+  );
+  lines.push('});');
   lines.push(`// @generated-end ${testCase.id}`);
 
   return lines.join('\n');
@@ -470,7 +770,14 @@ export function renderHealthBlock(testCase: TestCase, page: PageNode): string {
 
 /** The import line every health spec file needs. */
 export const HEALTH_IMPORT =
-  "import { expectCleanMarkup, expectHealthy, expectReachableContent, settle, watchHealth } from './support/health.js';";
+  'import {\n' +
+  '  expectCleanMarkup,\n' +
+  '  expectHealthy,\n' +
+  '  expectReachableAfterExpanding,\n' +
+  '  expectReachableContent,\n' +
+  '  settle,\n' +
+  '  watchHealth,\n' +
+  "} from './support/health.js';";
 
 /** @deprecated Kept so existing imports keep working; use {@link renderHealthBlock}. */
 export const renderConsoleBlock = renderHealthBlock;
