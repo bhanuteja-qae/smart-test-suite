@@ -111,6 +111,23 @@ export async function planTests(
         });
         continue;
       }
+      // A case whose oracle is an opinion cannot be a passing or failing test.
+      // Every confidently-wrong assertion this tool has shipped was one of these:
+      // the model knew what it *thought* should happen, had never seen it happen,
+      // and wrote the assertion anyway. Asking it to name the oracle turns that
+      // from something discovered in a failing run into something rejected here.
+      if (testCase.oracleTier === 'judgement') {
+        onLog('info', `plan: routing "${testCase.id}" to outOfScope — its oracle is a judgement, not an observable`);
+        outOfScope.push({
+          item: testCase.title,
+          reason:
+            testCase.oracle.trim() === ''
+              ? 'Needs a human to decide whether the behaviour is correct; no observable settles it.'
+              : `Needs human judgement: ${testCase.oracle}`,
+        });
+        continue;
+      }
+
       const id = uniqueId(testCase.id, usedIds, cases.length);
       if (id !== testCase.id) {
         onLog('warn', `plan: case id "${testCase.id}" already used; renumbered to "${id}"`);
@@ -139,11 +156,25 @@ export async function planTests(
   };
 
   const mutating = cases.filter((c) => c.mutating).length;
+  const implicit = cases.filter((c) => c.oracleTier === 'implicit').length;
+  const derived = cases.filter((c) => c.oracleTier === 'derived').length;
+  const declared = cases.filter((c) => c.oracleTier === 'declared').length;
   onLog(
     'info',
     `plan: ${cases.length} case(s) total (${mutating} mutating${opts.allowWrites ? '' : ', all will be skipped'}), ` +
       `${merged.outOfScope.length} out-of-scope note(s)`,
   );
+  onLog(
+    'info',
+    `plan: oracles — ${implicit} implicit, ${derived} derived, ${declared} declared. ` +
+      'Declared cases assume a fact nobody supplied; treat their verdicts as provisional.',
+  );
+  if (declared > cases.length / 2 && cases.length > 0) {
+    onLog(
+      'warn',
+      'plan: over half the cases rest on an assumed business rule. Expect false failures until those rules are confirmed.',
+    );
+  }
   return merged;
 }
 

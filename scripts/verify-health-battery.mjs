@@ -29,7 +29,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '..');
 const fixtures = path.join(repo, 'fixtures', 'oracle-selftest');
 
-const { renderHealthBlock } = await import(
+const { renderHealthBlock, renderHealthSupport, HEALTH_IMPORT } = await import(
   path.join(repo, 'packages', 'core', 'dist', 'generator', 'health.js')
 );
 
@@ -113,11 +113,15 @@ const workdir = mkdtempSync(path.join(tmpdir(), 'sts-battery-'));
 
 let failed = false;
 try {
-  mkdirSync(path.join(workdir, 'tests'), { recursive: true });
+  mkdirSync(path.join(workdir, 'tests', 'support'), { recursive: true });
+  // The support module is part of what is under test: if its plumbing is wrong,
+  // every generated spec in every project is wrong the same way.
+  writeFileSync(path.join(workdir, 'tests', 'support', 'health.ts'), renderHealthSupport());
   writeFileSync(
     path.join(workdir, 'tests', 'battery.spec.ts'),
     [
-      "import { expect, test } from '@playwright/test';",
+      "import { test } from '@playwright/test';",
+      HEALTH_IMPORT,
       renderHealthBlock(testCase('clean', 'CLEAN'), pageNode(`${origin}/clean.html`, '/clean.html')),
       renderHealthBlock(testCase('dirty', 'DIRTY'), pageNode(`${origin}/dirty.html`, '/dirty.html')),
     ].join('\n\n'),
@@ -130,6 +134,33 @@ try {
       `  reporter: [['json', { outputFile: 'result.json' }]] });\n`,
   );
 
+  // Compile before running. Playwright's loader transpiles without type-checking,
+  // so a generated project can execute happily and still be uncompilable in the
+  // user's editor — which is where they will actually meet it. Same strictness
+  // the workspace itself uses, plus noUnusedLocals, because a stray import in
+  // generated code is a defect in the generator.
+  writeFileSync(
+    path.join(workdir, 'tsconfig.json'),
+    JSON.stringify(
+      {
+        compilerOptions: {
+          target: 'ES2022',
+          module: 'NodeNext',
+          moduleResolution: 'NodeNext',
+          strict: true,
+          noUncheckedIndexedAccess: true,
+          noUnusedLocals: true,
+          noEmit: true,
+          lib: ['ES2022', 'DOM'],
+          skipLibCheck: true,
+        },
+        include: ['tests/**/*.ts'],
+      },
+      null,
+      2,
+    ),
+  );
+
   // Playwright resolves its own deps from the runner's location, so borrow the
   // CLI package's node_modules rather than installing a second copy.
   const require = createRequire(path.join(repo, 'packages', 'cli', 'package.json'));
@@ -139,6 +170,19 @@ try {
   // @playwright scope dir and silently breaks every import.
   const nodeModules = path.dirname(path.dirname(pwDir));
   spawnSync('ln', ['-sfn', nodeModules, path.join(workdir, 'node_modules')]);
+
+  const tsc = spawnSync(
+    process.execPath,
+    [path.join(repo, 'node_modules', '.bin', '..', 'typescript', 'bin', 'tsc'), '-p', workdir],
+    { encoding: 'utf8' },
+  );
+  if (tsc.status === 0) {
+    console.log('ok  generated code type-checks under the strict config');
+  } else {
+    failed = true;
+    console.error('DOES NOT COMPILE — generated code failed type-checking:');
+    console.error((tsc.stdout ?? '').replace(/^/gm, '    '));
+  }
 
   // Async spawn, not spawnSync. The fixture server runs on this process's event
   // loop, and spawnSync blocks it — the browser would sit waiting for a response

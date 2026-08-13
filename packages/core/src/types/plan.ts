@@ -21,6 +21,36 @@ export const SiteProfile = z.object({
 });
 export type SiteProfile = z.infer<typeof SiteProfile>;
 
+/**
+ * Where the knowledge that something is *wrong* comes from.
+ *
+ * Barr et al.'s survey of the oracle problem (IEEE TSE 41(5), 2015) makes the
+ * distinction that matters to a tool with no specification: an oracle is either
+ * *implicit* (needs nothing — a crash is a crash), *derived* (needs a reference
+ * or a relation between two observations), *specified* (needs a document nobody
+ * gave us), or absent, in which case a human decides.
+ *
+ * Every wrong assertion this tool has ever produced was a judgement dressed as a
+ * fact — "the form stays on the page after submit", asserted confidently, never
+ * observed. Making the planner name its oracle out loud is what lets that be
+ * caught mechanically instead of discovered in a failing run.
+ */
+export const OracleTier = z.enum([
+  /** Broken without a spec: exceptions, failed requests, malformed output. */
+  'implicit',
+  /**
+   * A relation between two observations must hold: what you saved is what you
+   * read back, sorting is a permutation, back returns you where you were. Needs
+   * no spec because both sides come from the system itself.
+   */
+  'derived',
+  /** True only because a human told us so — a formula, a role matrix, a budget. */
+  'declared',
+  /** An opinion about intent. Never a passing or failing assertion. */
+  'judgement',
+]);
+export type OracleTier = z.infer<typeof OracleTier>;
+
 export const TestCase = z.object({
   id: z.string(),
   title: z.string(),
@@ -28,6 +58,22 @@ export const TestCase = z.object({
   priority: z.enum(['critical', 'high', 'medium', 'low']),
   /** Route pattern this test targets; must exist in the inventory. */
   targetPage: z.string(),
+  /**
+   * The single observable that proves this test failed, in one sentence.
+   *
+   * Not the steps and not the assertion text — the *reason the expected result
+   * is expected*. "The value read back after reload differs from the value
+   * submitted" is an oracle. "The page should look right" is not, and phrasing
+   * it that way is the tell.
+   */
+  oracle: z.string().default(''),
+  /**
+   * Which kind of oracle the above is. `judgement` cases are demoted to
+   * `outOfScope` by the planner rather than generated.
+   *
+   * Defaults to `derived` so plans written before this field existed still parse.
+   */
+  oracleTier: OracleTier.default('derived'),
   /** Human-readable steps. The codegen prompt turns these into Playwright calls. */
   steps: z.array(z.string()),
   assertions: z.array(z.string()),

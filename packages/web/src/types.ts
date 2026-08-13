@@ -197,12 +197,20 @@ export const TEST_CATEGORIES = [
 ] as const;
 export type TestCategory = (typeof TEST_CATEGORIES)[number];
 
+/** Mirrors `core/types/plan.ts`. See there for what each tier means. */
+export const ORACLE_TIERS = ['implicit', 'derived', 'declared', 'judgement'] as const;
+export type OracleTier = (typeof ORACLE_TIERS)[number];
+
 export interface TestCase {
   id: string;
   title: string;
   category: TestCategory;
   priority: Importance;
   targetPage: string;
+  /** The observable that would prove this test failed. */
+  oracle: string;
+  /** Where that knowledge comes from. `judgement` never reaches a plan. */
+  oracleTier: OracleTier;
   steps: string[];
   assertions: string[];
   dataRefs: string[];
