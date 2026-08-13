@@ -32,6 +32,22 @@ Available fixture keys:
 {{fixtureKeys}}
 ```
 
+4. The planner's own risk assessment of this site. **Treat these as instructions from a
+senior engineer who already looked at this page.** If a risk names a hazard your test
+would hit, either handle it explicitly or write a simpler test that avoids it.
+
+Risk areas identified during analysis:
+
+```json
+{{riskAreas}}
+```
+
+Deliberately excluded from the plan, with reasons — do not reintroduce these:
+
+```json
+{{outOfScope}}
+```
+
 # Output
 
 A TypeScript spec file body: imports, then the test, then nothing else. No prose, no fences.
@@ -73,9 +89,30 @@ test('<test case title>', async ({ page, allowWrites }) => {
 - **Only use selectors present in the supplied candidate list. Never invent one.** Copy the `expression` verbatim and prefix it with `page.` (or chain it off a locator you already built from a candidate). If the element you want has no candidate, it does not exist for the purposes of this test.
 - Prefer candidates with `matchCount: 1`. If you must use one that matches several elements, disambiguate with `.first()` or an accessible-name option that is already in the candidate expression — never by adding a CSS filter.
 
+**Native dialogs, popups and new tabs**
+
+- **A native dialog blocks everything until it is handled.** If the action you are about to take could trigger `alert`, `confirm` or `prompt`, you MUST register a handler with `page.on('dialog', ...)` that calls `dialog.accept()` or `dialog.dismiss()` **before** the action. Capture what you need from `dialog.message()` inside that handler.
+- **NEVER write `const p = page.waitForEvent('dialog'); await locator.click(); await p;`.** This deadlocks: the click does not resolve until the dialog is handled, and nothing handles it. The test hangs until the timeout. This exact pattern has already cost a 30-second timeout in a previous run.
+
+  Correct:
+
+  ```ts
+  const messages: string[] = [];
+  page.on('dialog', (dialog) => {
+    messages.push(dialog.message());
+    void dialog.accept();
+  });
+  await page.getByRole('button', { name: 'Login' }).click();
+  await expect.poll(() => messages.length).toBeGreaterThan(0);
+  ```
+
+- For a link or button that opens a **new tab**, `page.waitForEvent('popup')` *is* correct — popups do not block. Await the popup promise alongside the click, then assert on the returned page.
+- If a page's risk notes say dialogs are unhandled or dangerous here, prefer a test that does not trigger one at all.
+
 **Waiting and assertions**
 
 - **No `waitForTimeout`, no `setTimeout`, no `sleep`, no arbitrary delays, ever.** Playwright's web-first assertions retry for you.
+- **Do not write a vacuous test.** A test that performs no interaction and makes a single visibility assertion is rejected by the validator. Either exercise a control (click, fill, check, select) or make at least two assertions that could independently fail. Asserting that a page you just navigated to contains a link is not a test.
 - Use web-first assertions: `await expect(locator).toBeVisible()`, `.toHaveText()`, `.toHaveValue()`, `.toBeEnabled()`, `.toHaveURL()`, `.toHaveCount()`. Every assertion and every action is `await`ed.
 - Do not assert on things the crawl did not observe. Do not add `page.waitForLoadState` unless a step genuinely depends on it; `goto` and the auto-waiting locators already handle it.
 - Navigate with `page.goto()` using the path of the target page (a leading-slash path, relying on the config's `baseURL`), not the full absolute URL.

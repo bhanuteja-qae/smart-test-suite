@@ -188,6 +188,40 @@ export class LlmClient {
    * asked again, up to `config.maxRetries` extra times. Still failing throws
    * {@link LlmValidationError}.
    */
+  /**
+   * Model ids the provider advertises, via the OpenAI-compatible `GET /models`.
+   *
+   * Returns `null` when the provider does not implement the endpoint, so callers
+   * can skip validation rather than block on a provider quirk. Never throws: a
+   * failed pre-flight check must not be the reason a run dies.
+   *
+   * Exists because a mistyped model id previously surfaced as a mid-stage HTTP 404
+   * on the first real call, after the crawl had already been paid for.
+   */
+  async listModels(): Promise<string[] | null> {
+    const url = `${this.config.baseUrl.replace(/\/+$/, '')}/models`;
+    try {
+      const response = await this.doFetch(url, {
+        method: 'GET',
+        headers: { authorization: `Bearer ${this.config.apiKey}` },
+      });
+      if (!response.ok) return null;
+      const body: unknown = await response.json();
+      const data = (body as { data?: unknown })?.data;
+      if (!Array.isArray(data)) return null;
+
+      const ids: string[] = [];
+      for (const entry of data) {
+        const id = (entry as { id?: unknown })?.id;
+        // Google returns fully-qualified ids like `models/gemini-3.6-flash`.
+        if (typeof id === 'string') ids.push(id.replace(/^models\//, ''));
+      }
+      return ids.length > 0 ? ids : null;
+    } catch {
+      return null;
+    }
+  }
+
   // `ZodType<T, ZodTypeDef, unknown>` rather than `ZodSchema<T>`: the latter also
   // binds T to the schema's *input* type, which for any schema using `.default()`
   // makes every defaulted field optional in the result. We always want the parsed

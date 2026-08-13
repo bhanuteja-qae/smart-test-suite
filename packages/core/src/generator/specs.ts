@@ -4,6 +4,7 @@ import { selectorCatalogue, summarisePageDetail } from '../llm/chunk.js';
 import { render } from '../llm/prompts.js';
 import type { TestCase, TestDataSet, TestPlan } from '../types/plan.js';
 import type { ApiEndpoint, PageNode, SiteInventory } from '../types/site.js';
+import { renderConsoleBlock } from './console.js';
 import { fixtureKeysFor, rewriteDataRef } from './fixtures.js';
 
 /**
@@ -29,6 +30,10 @@ export interface GeneratedFile {
 export interface GenerateSpecsOptions {
   /** Mirrors the project setting; mutating specs are still emitted, but skipped. */
   allowWrites: boolean;
+  /** SiteProfile risk notes, passed through to the codegen prompt. */
+  riskAreas?: readonly string[];
+  /** What the planner deliberately excluded, and why. */
+  outOfScope?: readonly { item: string; reason: string }[];
 }
 
 /** A case that failed validation twice and was left out. */
@@ -100,7 +105,15 @@ export async function generateSpecs(
         continue;
       }
 
-      const block = await generateUiCase(testCase, page, data, fixtureKeys, llm, onLog);
+      // Console health is boilerplate: render it deterministically rather than
+      // asking a model to reinvent listener plumbing it previously got wrong.
+      if (testCase.category === 'console') {
+        blocks.push(renderConsoleBlock(testCase, page));
+        onLog('debug', `generate: ${testCase.id} rendered deterministically (console category)`);
+        continue;
+      }
+
+      const block = await generateUiCase(testCase, page, data, fixtureKeys, llm, onLog, opts);
       if (block === null) {
         skipped.push({
           id: testCase.id,
@@ -157,6 +170,7 @@ async function generateUiCase(
   fixtureKeys: readonly string[],
   llm: LlmClient,
   onLog: LogFn,
+  opts: GenerateSpecsOptions,
 ): Promise<string | null> {
   const candidates = selectorCatalogue(page);
   const prompt = await render('04-write-ui-specs', {
@@ -164,6 +178,11 @@ async function generateUiCase(
     page: summarisePageDetail(page),
     selectorCandidates: candidates,
     fixtureKeys,
+    // The planner's own warnings. Previously these never reached codegen, so the
+    // planner could declare native dialogs dangerous and the generator would still
+    // write a dialog-dependent test that deadlocked for exactly that reason.
+    riskAreas: opts.riskAreas ?? [],
+    outOfScope: opts.outOfScope ?? [],
   });
 
   const source = await completeAndValidate(prompt, candidates, `case ${testCase.id}`, llm, onLog);
@@ -245,12 +264,43 @@ function retryMessage(violations: readonly string[]): string {
  * Every rule violation in a generated spec, as human-readable strings. An empty
  * array means the file is safe to write.
  */
+/** Actions that count as the test actually exercising the page. */
+const INTERACTIONS: readonly string[] = [
+  '.click(',
+  '.fill(',
+  '.check(',
+  '.uncheck(',
+  '.selectOption(',
+  '.press(',
+  '.setInputFiles(',
+  '.hover(',
+  '.dragTo(',
+  '.type(',
+];
+
 export function validateSpec(source: string, candidates: readonly string[]): string[] {
   const code = stripComments(source);
   const violations: string[] = [];
 
   for (const { needle, label } of BANNED) {
     if (code.includes(needle)) violations.push(`uses ${label}`);
+  }
+
+  // A spec that never touches the page and asserts one thing tells you nothing a
+  // successful navigation had not already told you. One such spec — a console
+  // check whose only assertion was that a link was visible — passed green on a
+  // page with two real JavaScript errors. Vacuous tests are worse than missing
+  // ones because they manufacture confidence.
+  const assertions = (code.match(/\bexpect\(/g) ?? []).length;
+  const interactions = INTERACTIONS.reduce(
+    (total, needle) => total + (code.split(needle).length - 1),
+    0,
+  );
+  if (interactions === 0 && assertions < 2) {
+    violations.push(
+      `is vacuous: ${assertions} assertion(s) and no interaction with the page — ` +
+        'assert something that could independently break, or exercise a control',
+    );
   }
 
   const allowed = new Set(candidates.map(normaliseSelector));

@@ -32,3 +32,4 @@ export type { GeneratedFile, GenerateSpecsOptions, SkippedCase } from './specs.j
 export { mergeGenerated, parseGenerated } from './merge.js';
 export type { ParsedFile, Segment } from './merge.js';
 export { CONFIG_BLOCK_ID, renderPlaywrightConfig } from './config.js';
+export { renderConsoleBlock } from './console.js';

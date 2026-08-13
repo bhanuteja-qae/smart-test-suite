@@ -95,7 +95,15 @@ export async function planTests(
       if (id !== testCase.id) {
         onLog('warn', `plan: case id "${testCase.id}" already used; renumbered to "${id}"`);
       }
-      cases.push({ ...testCase, id });
+      // FormModel.mutating is derived from the HTTP method, so a GET form counted
+      // as non-mutating and its generated test bypassed the allowWrites gate
+      // entirely — it submitted to a live site with writes disabled. Submission is
+      // submission regardless of verb.
+      const mutating = testCase.mutating || testCase.category === 'form-submit';
+      if (mutating && !testCase.mutating) {
+        onLog('debug', `plan: marking "${id}" mutating — form-submit cases always are`);
+      }
+      cases.push({ ...testCase, id, mutating });
     }
 
     outOfScope.push(...partial.outOfScope);
