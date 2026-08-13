@@ -129,7 +129,7 @@ pnpm --filter @sts/server dev          # :3000
 pnpm --filter @sts/web dev             # :5173, proxies /api
 
 DATA_DIR=./data node packages/cli/dist/index.js crawl --project <id>
-# stages: crawl profile plan data generate test
+# stages: crawl profile plan data generate test vision
 
 docker build -t smart-test-suite .
 docker run -p 3000:3000 -v "$PWD/data:/data" --env-file .env smart-test-suite
@@ -203,19 +203,57 @@ that fails on those is an alarm nobody reads.
 ## Verification you can run
 
 ```bash
-pnpm build && node scripts/verify-health-battery.mjs
+pnpm build && pnpm verify        # both suites
 ```
 
-Serves two fixture pages, renders the battery, type-checks the result under the
-strict config, then runs it in a real browser. Asserts both halves: the clean
-page must produce **zero** findings, and the dirty page must trip all seven
-seeded oracles. Adding a check to `health.ts` means adding a specimen to
-`fixtures/oracle-selftest/dirty.html` — a check nobody has seen fire is a check
-nobody should rely on.
+`verify:battery` — three fixture pages, the battery rendered against them,
+type-checked under the strict config, then run in a real browser. Asserts the
+clean page produces **zero** findings, the dirty page trips all seven seeded
+oracles, and the occluded page reports an advert covering a link. The occluded
+fixture serves its banner from a *second* server on another port, because the
+whole check turns on an origin comparison and a same-origin iframe would
+exercise nothing.
+
+`verify:vision` — a stub provider that **inspects the request** rather than just
+answering it. Fails unless the images genuinely arrived: correct content-part
+shape, `data:` URI, base64 that decodes, real PNG header. That check exists
+because the silent failure is nasty — a provider that ignores an unknown content
+part returns a fluent review of an image it never received.
+
+Adding a check to `health.ts` means adding a specimen to
+`fixtures/oracle-selftest/` — a check nobody has seen fire is a check nobody
+should rely on.
 
 Note Playwright's loader transpiles without type-checking, which is why the
 compile step is separate: generated code can run happily and still be
 uncompilable in the editor where someone actually meets it.
+
+## Layout, screenshots, and the line between them
+
+Two different things, deliberately kept apart:
+
+- **`generator/health.ts` → `expectReachableContent`.** Asserts. Uses
+  `document.elementFromPoint` — the browser's own hit-testing — to ask what is on
+  top at each interactive element's centre. Only one thing fails a run: a
+  first-party control covered by a **cross-origin frame**, i.e. an advert over a
+  link. Overlaps by the site's own elements, clipped text, viewport overflow and
+  sub-8px targets are annotated, not asserted, because a sticky header over
+  mid-scroll content is usually a decision.
+- **`vision/` → the `vision` stage.** Never asserts. Sends screenshots to a
+  multimodal model with the crawl's measurements beside them, writes
+  `visual.json`. Every observation must declare `measured` (quote the
+  measurement), `observed` (plainly visible) or `judgement` (an opinion). The
+  artifact carries its own advisory notice so it survives being read out of
+  context.
+
+The split is the whole point: if a visual defect can be measured, measure it and
+assert on the measurement. If it cannot, report it and let a person decide.
+`docs/ad-placement.md` is the standard prompt 07 judges against;
+`docs/examples/demoqa-visual.json` is the quality bar for its output.
+
+`LlmClient` messages accept `string | LlmContentPart[]`. Only the vision stage
+sends arrays — everything else stays a plain string, which is what providers
+without vision support expect.
 
 ## Gotchas that already cost time
 
@@ -235,5 +273,8 @@ uncompilable in the editor where someone actually meets it.
 - `spawnSync` blocks Node's event loop. Any script that serves fixtures *and*
   spawns a browser against them must use async `spawn`, or it deadlocks —
   the browser waits for a response the server cannot send until the browser exits.
+- A `data:` URI is the only way to send a screenshot. No provider can fetch a
+  path on our disk, and one that ignores an unrecognised content part will
+  happily review an image it never received.
 - On Windows: run git natively, not through a mounted-folder bridge (`.git/index.lock`
   fails). `gh auth login` fails under Git Bash/MinTTY — use PowerShell or `winpty`.
