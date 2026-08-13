@@ -274,6 +274,38 @@ function ariaStateLines(snapshot: string | null, limit = 20): string[] {
   return out;
 }
 
+/**
+ * Detail level for a page in the planning prompt.
+ *
+ * `full` carries prose, ARIA state, storage keys and the whole selector
+ * catalogue; `thin` carries structure and counts only. Sections #1 and #2 grew
+ * the per-page payload substantially, and every remaining v0.2 item grows it
+ * further — sending every page at full detail stops fitting long before a
+ * hundred-page site.
+ *
+ * The profile already names the pages that matter (`criticalPages`), so that
+ * judgement is what decides who gets the budget.
+ */
+export type DetailLevel = 'full' | 'thin';
+
+/** Structure and counts, without the expensive parts. */
+export function summarisePageThin(page: PageNode): PageDetail {
+  return {
+    ...summarisePage(page),
+    sections: page.sections.slice(0, 4).map((s) => ({ heading: clip(s.heading, 80), text: clip(s.text, 100) })),
+    storageKeys: [],
+    ariaState: [],
+    // Forms still matter for deciding *whether* a page is worth planning against,
+    // but their fields and per-field selectors are the bulk of the cost.
+    forms: page.forms.map((form) => ({
+      ...summariseForm(form),
+      fields: [],
+    })),
+    interactive: bestSelectors(page.interactive, 6),
+    consoleErrors: page.consoleErrors.slice(0, 2).map((e) => clip(e, 120)),
+  };
+}
+
 export function summarisePageDetail(page: PageNode): PageDetail {
   return {
     ...summarisePage(page),

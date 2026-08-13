@@ -1,6 +1,6 @@
 import type { LogFn } from '../crawler/crawl.js';
 import type { LlmClient } from '../llm/client.js';
-import { chunkPages, estimateJsonTokens, summarisePageDetail } from '../llm/chunk.js';
+import { chunkPages, estimateJsonTokens, summarisePageDetail, summarisePageThin } from '../llm/chunk.js';
 import { render } from '../llm/prompts.js';
 import { TestPlan, type SiteProfile, type TestCase } from '../types/plan.js';
 import type { PageNode, SiteInventory } from '../types/site.js';
@@ -52,7 +52,24 @@ export async function planTests(
   }
 
   const budget = chunkBudget(llm.config.contextBudget, profile);
-  const chunks = chunkPages(inv.pages, budget, (page: PageNode) => estimateJsonTokens(summarisePageDetail(page)));
+  // Tiered detail. The profile already decided which pages matter; only those get
+  // the expensive payload (prose, ARIA state, storage, the full selector
+  // catalogue). Everything else is sent thin, so a large site still fits.
+  const critical = new Set(profile.criticalPages.map((p) => p.routePattern));
+  for (const journey of profile.primaryUserJourneys) {
+    for (const route of journey.pages) critical.add(route);
+  }
+  const detailFor = (page: PageNode) =>
+    critical.has(page.routePattern) ? summarisePageDetail(page) : summarisePageThin(page);
+
+  const fullCount = inv.pages.filter((page) => critical.has(page.routePattern)).length;
+  onLog(
+    'info',
+    `plan: ${fullCount} page(s) at full detail, ${inv.pages.length - fullCount} thin ` +
+      '(critical pages and journey steps get the budget)',
+  );
+
+  const chunks = chunkPages(inv.pages, budget, (page: PageNode) => estimateJsonTokens(detailFor(page)));
   onLog(
     'info',
     `plan: ${inv.pages.length} page(s) across ${chunks.length} batch(es) ` +
@@ -74,7 +91,7 @@ export async function planTests(
       model: llm.config.model,
       allowWrites: opts.allowWrites,
       siteProfile: profile,
-      pages: chunk.map(summarisePageDetail),
+      pages: chunk.map(detailFor),
     });
 
     const partial = await llm.completeJson([{ role: 'user', content: prompt }], TestPlan);
