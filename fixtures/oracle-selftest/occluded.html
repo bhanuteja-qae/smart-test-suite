@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Occluded</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 24px; }
+  nav { width: 200px; }
+  nav a { display: block; padding: 12px; background: #eee; margin-bottom: 4px; }
+
+  /* The seeded defect: a banner from another origin, pinned over the page and
+     sitting on top of the navigation. This is what an ad network's slot does
+     when the page reserves no space for it. */
+  #ad-banner {
+    position: fixed;
+    left: 40px;
+    top: 150px;
+    width: 600px;
+    height: 200px;
+    border: 0;
+    z-index: 99;
+  }
+
+  /* A container that hides text it is too small to show. */
+  .clipped { width: 90px; height: 20px; overflow: hidden; white-space: nowrap; }
+
+  /* Content rendered wider than the window it was given. */
+  .too-wide { width: 3000px; height: 20px; background: #fdd; }
+</style>
+</head>
+<body>
+<h1>Occlusion fixture</h1>
+
+<nav>
+  <a href="/clean.html" id="nav-products">Products</a>
+  <a href="/clean.html" id="nav-pricing">Pricing</a>
+  <a href="/clean.html" id="nav-support">Support</a>
+  <a href="/clean.html" id="nav-contact">Contact us</a>
+  <a href="/clean.html" id="nav-about">About the company</a>
+</nav>
+
+<p class="clipped">This sentence is far too long for the box it was put in</p>
+<div class="too-wide">wider than the viewport</div>
+
+<iframe id="ad-banner" title="Advertisement"></iframe>
+<script>
+  // The ad origin arrives as ?ad=http://127.0.0.1:<other-port>. A different port
+  // is a different origin, which is precisely the signal the occlusion check
+  // uses to tell an advertisement from the site's own furniture. Serving the
+  // banner same-origin would exercise nothing.
+  var adOrigin = new URLSearchParams(location.search).get('ad');
+  if (adOrigin) document.getElementById('ad-banner').src = adOrigin + '/ad.html';
+</script>
+</body>
+</html>

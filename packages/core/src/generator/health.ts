@@ -223,6 +223,148 @@ export function expectHealthy(
   }
 }
 
+/**
+ * Layout: is the content the site rendered actually reachable?
+ *
+ * "Does this look right?" is a judgement and nothing here attempts it. "Is a
+ * button covered by something the user cannot dismiss" is not a judgement — it
+ * is a measurement, and \`document.elementFromPoint\` makes it exactly.
+ *
+ * The test is: for each interactive element, ask the browser what is on top at
+ * that element's centre. If the answer is not the element or one of its own
+ * descendants, something is over it. That is the same computation the browser
+ * uses to route a click, so an element that fails this is an element the user
+ * cannot click — not a matter of opinion, and not something the DOM alone shows.
+ *
+ * Assertions here are narrow on purpose. Only occlusion *by a cross-origin
+ * frame* is asserted, because an advertisement covering a navigation link is
+ * unambiguous. Everything else — first-party overlaps, clipped text, off-screen
+ * content — is annotated for a human, since a sticky header covering something
+ * mid-scroll is usually a design decision rather than a defect.
+ */
+export async function expectReachableContent(page: Page, where: string, testInfo: TestInfo): Promise<void> {
+  const findings = await page.evaluate(() => {
+    const INTERACTIVE =
+      'a[href], button, input:not([type="hidden"]), select, textarea, [role="button"], [role="link"], [role="tab"], [role="checkbox"], [tabindex]:not([tabindex="-1"])';
+
+    /** A short, human-recognisable name for an element in a report. */
+    const describe = (el: Element): string => {
+      const tag = el.tagName.toLowerCase();
+      const id = el.id === '' ? '' : \`#\${el.id}\`;
+      const label = (el.getAttribute('aria-label') ?? el.textContent ?? '').replace(/\\s+/g, ' ').trim().slice(0, 40);
+      return \`\${tag}\${id}\${label === '' ? '' : \` "\${label}"\`}\`;
+    };
+
+    /**
+     * Is this element an advertisement or another site's frame?
+     *
+     * A cross-origin iframe is the reliable signal — every ad network renders
+     * into one. The class and id patterns are the well-known slot containers
+     * that wrap them, and they are matched on prefixes rather than substrings
+     * because a substring match on "ad" hits "address", "add" and "shadow".
+     */
+    const isForeign = (el: Element): boolean => {
+      let node: Element | null = el;
+      while (node !== null) {
+        if (node.tagName === 'IFRAME') {
+          const src = node.getAttribute('src') ?? '';
+          if (src !== '' && !src.startsWith('/')) {
+            try {
+              if (new URL(src, location.href).origin !== location.origin) return true;
+            } catch {
+              /* unparseable src: not evidence either way */
+            }
+          }
+        }
+        const id = node.id;
+        if (/^(google_ads|div-gpt-ad|aswift_|adplus|carbonads)/.test(id)) return true;
+        if (node.classList.contains('adsbygoogle')) return true;
+        node = node.parentElement;
+      }
+      return false;
+    };
+
+    const occludedByAd: string[] = [];
+    const occludedByOwnContent: string[] = [];
+    const tinyTargets: string[] = [];
+
+    for (const el of Array.from(document.querySelectorAll(INTERACTIVE))) {
+      const rect = el.getBoundingClientRect();
+      // Zero-size elements are hidden, not covered — a different question.
+      if (rect.width < 1 || rect.height < 1) continue;
+      // Only what is on screen right now. Anything below the fold would need a
+      // scroll first, and "covered after scrolling" is a different measurement.
+      if (rect.bottom <= 0 || rect.right <= 0) continue;
+      if (rect.top >= window.innerHeight || rect.left >= window.innerWidth) continue;
+
+      if (rect.width < 8 || rect.height < 8) tinyTargets.push(\`\${describe(el)} (\${Math.round(rect.width)}x\${Math.round(rect.height)}px)\`);
+
+      const x = Math.min(Math.max(rect.left + rect.width / 2, 1), window.innerWidth - 1);
+      const y = Math.min(Math.max(rect.top + rect.height / 2, 1), window.innerHeight - 1);
+      const top = document.elementFromPoint(x, y);
+      if (top === null || top === el || el.contains(top) || top.contains(el)) continue;
+
+      // A <label> sitting over its own field is intentional, not occlusion.
+      if (top.tagName === 'LABEL' && el.id !== '' && top.getAttribute('for') === el.id) continue;
+
+      const line = \`\${describe(el)} is covered by \${describe(top)}\`;
+      (isForeign(top) ? occludedByAd : occludedByOwnContent).push(line);
+    }
+
+    // Content wider than the window it was rendered into. The viewport is
+    // configured by this project, so it is a declared fact rather than a guess.
+    const overflowing: string[] = [];
+    if (document.documentElement.scrollWidth > window.innerWidth + 1) {
+      for (const el of Array.from(document.body.querySelectorAll('*'))) {
+        const rect = el.getBoundingClientRect();
+        if (rect.width > 0 && rect.right > window.innerWidth + 1 && rect.left < window.innerWidth) {
+          overflowing.push(\`\${describe(el)} extends \${Math.round(rect.right - window.innerWidth)}px past the viewport\`);
+          if (overflowing.length >= 8) break;
+        }
+      }
+    }
+
+    // Text cut off by a container that hides its own overflow. The oracle is the
+    // element's own measurements disagreeing, not anybody's taste.
+    const clipped: string[] = [];
+    for (const el of Array.from(document.body.querySelectorAll('*'))) {
+      if (el.children.length > 0) continue;
+      const text = (el.textContent ?? '').trim();
+      if (text === '') continue;
+      const style = getComputedStyle(el);
+      if (style.overflow === 'visible' && style.overflowX === 'visible' && style.overflowY === 'visible') continue;
+      if (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1) {
+        clipped.push(\`\${describe(el)} is clipped by its container\`);
+        if (clipped.length >= 8) break;
+      }
+    }
+
+    return { occludedByAd, occludedByOwnContent, tinyTargets, overflowing, clipped };
+  });
+
+  // The one hard call. An advertisement sitting on top of a link or a button
+  // means the user cannot click it — the browser's own hit-testing says so.
+  expect
+    .soft(findings.occludedByAd, \`content covered by a third-party frame on \${where}\`)
+    .toEqual([]);
+
+  // Everything else is reported. A sticky header over mid-scroll content, a
+  // deliberately-truncated label, a decorative element running off the edge —
+  // these are usually decisions, and a tool that fails them teaches people to
+  // stop reading its failures.
+  const notes: Array<[string, string[]]> = [
+    ['overlap', findings.occludedByOwnContent],
+    ['viewport-overflow', findings.overflowing],
+    ['clipped-text', findings.clipped],
+    ['small-target', findings.tinyTargets],
+  ];
+  for (const [type, items] of notes) {
+    if (items.length > 0) {
+      testInfo.annotations.push({ type, description: \`\${where}: \${items.slice(0, 10).join(' | ')}\` });
+    }
+  }
+}
+
 /** Markup hygiene: is what rendered actually well-formed output? */
 export async function expectCleanMarkup(page: Page, origin: string, where: string): Promise<void> {
   // An image the browser finished loading with no intrinsic width did not load.
@@ -314,10 +456,12 @@ export function renderHealthBlock(testCase: TestCase, page: PageNode): string {
   lines.push(`  expectHealthy(health, response, ${literal(path)}, testInfo);`);
   lines.push('});');
   lines.push('');
-  lines.push(`test(${literal(`${testCase.title} — markup hygiene`)}, async ({ page }) => {`);
+  lines.push(`test(${literal(`${testCase.title} — markup and layout`)}, async ({ page }, testInfo) => {`);
   lines.push(`  await page.goto(${literal(path)});`);
   lines.push('  await settle(page);');
   lines.push(`  await expectCleanMarkup(page, ${literal(origin)}, ${literal(path)});`);
+  lines.push('  // Is the content actually reachable, or is something sitting on top of it?');
+  lines.push(`  await expectReachableContent(page, ${literal(path)}, testInfo);`);
   lines.push('});');
   lines.push(`// @generated-end ${testCase.id}`);
 
@@ -326,7 +470,7 @@ export function renderHealthBlock(testCase: TestCase, page: PageNode): string {
 
 /** The import line every health spec file needs. */
 export const HEALTH_IMPORT =
-  "import { expectCleanMarkup, expectHealthy, settle, watchHealth } from './support/health.js';";
+  "import { expectCleanMarkup, expectHealthy, expectReachableContent, settle, watchHealth } from './support/health.js';";
 
 /** @deprecated Kept so existing imports keep working; use {@link renderHealthBlock}. */
 export const renderConsoleBlock = renderHealthBlock;

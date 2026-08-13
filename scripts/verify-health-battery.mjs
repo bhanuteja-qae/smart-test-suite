@@ -44,9 +44,27 @@ const MUST_FIRE = [
   'document encoding',
 ];
 
+/** The occluded fixture seeds exactly one assertable failure. */
+const OCCLUSION_MUST_FIRE = ['content covered by a third-party frame'];
+
+/**
+ * Annotations the occluded fixture must produce. These are reported rather than
+ * asserted — a sticky header over mid-scroll content is usually a decision, not
+ * a defect — but the detection still has to work, so the self-test checks that
+ * each one was *seen*.
+ */
+const OCCLUSION_MUST_ANNOTATE = ['viewport-overflow', 'clipped-text'];
+
 const MIME = { '.html': 'text/html', '.png': 'image/png' };
 
-/** Serve the fixture directory, 404ing anything absent — the dirty page needs that. */
+/**
+ * Serve the fixture directory, 404ing anything absent — the dirty page needs that.
+ *
+ * Two of these run. occluded.html takes the second server's origin as a query
+ * parameter and points its banner iframe there — a different port is a different
+ * origin, which is exactly the signal the occlusion check keys on. Serving the
+ * banner same-origin would exercise nothing.
+ */
 function serve() {
   const server = createServer((req, res) => {
     const name = path.basename(new URL(req.url, 'http://x').pathname);
@@ -107,6 +125,9 @@ function testCase(id, title) {
   };
 }
 
+// The ad server first: the page server needs its origin to rewrite the fixture.
+const { server: adServer, port: adPort } = await serve();
+const adOrigin = `http://127.0.0.1:${adPort}`;
 const { server, port } = await serve();
 const origin = `http://127.0.0.1:${port}`;
 const workdir = mkdtempSync(path.join(tmpdir(), 'sts-battery-'));
@@ -124,6 +145,7 @@ try {
       HEALTH_IMPORT,
       renderHealthBlock(testCase('clean', 'CLEAN'), pageNode(`${origin}/clean.html`, '/clean.html')),
       renderHealthBlock(testCase('dirty', 'DIRTY'), pageNode(`${origin}/dirty.html`, '/dirty.html')),
+      renderHealthBlock(testCase('occluded', 'OCCLUDED'), pageNode(`${origin}/occluded.html?ad=${adOrigin}`, '/occluded.html')),
     ].join('\n\n'),
   );
   writeFileSync(
@@ -218,6 +240,12 @@ try {
             title: spec.title,
             status: r.status,
             errors: (r.errors ?? []).map((e) => e.message ?? '').join('\n'),
+            // Annotations carry the reported-not-asserted findings: third-party
+            // noise, overlaps, clipped text. The reporter puts them on the test
+            // or the result depending on version, so read both.
+            annotations: [...(t.annotations ?? []), ...(r.annotations ?? [])].map(
+              (a) => `${a.type}: ${a.description ?? ''}`,
+            ),
           });
         }
       }
@@ -228,9 +256,10 @@ try {
 
   const clean = results.filter((r) => r.title.startsWith('CLEAN'));
   const dirty = results.filter((r) => r.title.startsWith('DIRTY'));
+  const occluded = results.filter((r) => r.title.startsWith('OCCLUDED'));
 
-  if (clean.length === 0 || dirty.length === 0) {
-    console.error(`battery: expected results for both fixtures, got ${results.length}`);
+  if (clean.length === 0 || dirty.length === 0 || occluded.length === 0) {
+    console.error(`battery: expected results for all three fixtures, got ${results.length}`);
     process.exit(1);
   }
 
@@ -254,8 +283,29 @@ try {
       console.error(`MISSED — "${oracle}" did not fire, though dirty.html seeds a specimen for it`);
     }
   }
+  // Half three: an advertisement covering a link is caught, and the
+  // reported-not-asserted findings are still detected.
+  const occludedText = occluded.map((r) => r.errors).join('\n');
+  for (const oracle of OCCLUSION_MUST_FIRE) {
+    if (occludedText.includes(oracle)) {
+      console.log(`ok  "${oracle}" fired on the seeded occlusion`);
+    } else {
+      failed = true;
+      console.error(`MISSED — "${oracle}" did not fire, though occluded.html seeds an ad over a link`);
+    }
+  }
+  const occludedNotes = occluded.flatMap((r) => r.annotations).join('\n');
+  for (const note of OCCLUSION_MUST_ANNOTATE) {
+    if (occludedNotes.includes(note)) {
+      console.log(`ok  "${note}" was reported (not asserted, by design)`);
+    } else {
+      failed = true;
+      console.error(`MISSED — "${note}" was never reported on the occluded fixture`);
+    }
+  }
 } finally {
   server.close();
+  adServer.close();
   rmSync(workdir, { recursive: true, force: true });
 }
 
