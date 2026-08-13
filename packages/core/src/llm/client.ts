@@ -19,7 +19,7 @@ export interface LlmMessage {
 export interface CompleteOptions {
   /** Overrides `config.temperature` for this call. */
   temperature?: number;
-  /** Provider `max_tokens`. Omitted when undefined so the provider default applies. */
+  /** Provider `max_tokens`. Defaults to `config.maxOutputTokens` when omitted. */
   maxTokens?: number;
   /** Per-attempt wall clock budget. Defaults to 120s. */
   timeoutMs?: number;
@@ -280,7 +280,11 @@ export class LlmClient {
       messages: messages.map((m) => ({ role: m.role, content: m.content })),
       temperature: opts.temperature ?? this.config.temperature,
       stream: false,
-      ...(opts.maxTokens === undefined ? {} : { max_tokens: opts.maxTokens }),
+      // Falls back to the configured ceiling rather than the provider's default.
+      // Provider defaults are frequently a few thousand tokens, which silently
+      // truncates a long spec file or eats a reasoning model's entire thinking
+      // budget before it writes a line of the answer.
+      max_tokens: opts.maxTokens ?? this.config.maxOutputTokens,
       ...(opts.stop === undefined ? {} : { stop: opts.stop }),
       ...(opts.json === true ? { response_format: { type: 'json_object' } } : {}),
       ...(opts.extraBody ?? {}),

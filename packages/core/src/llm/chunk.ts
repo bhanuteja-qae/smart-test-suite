@@ -75,16 +75,33 @@ export function chunkPages(
  * Compaction
  * ------------------------------------------------------------------ */
 
+/**
+ * Compaction caps.
+ *
+ * These were originally set for a 100k context on a paid provider, and they were
+ * costing accuracy rather than saving money. Three concrete failures traced back
+ * here: a page whose fourteenth interactive control was the one under test had it
+ * clipped away; a select with more than twelve options was described as if the
+ * thirteenth did not exist; and 120-character clipping cut section prose off
+ * mid-sentence exactly where it explained the behaviour worth testing.
+ *
+ * The models this runs against have million-token windows. Starving them of the
+ * page's own facts to save a few thousand tokens is a bad trade — the failure
+ * mode of an under-informed model is a *plausible guess*, which is the single
+ * most expensive kind of output this tool can produce. Cap generously; the
+ * chunker still guarantees the prompt fits.
+ */
+
 /** Headings kept per page in the compact summary. */
-const MAX_HEADINGS = 12;
+const MAX_HEADINGS = 60;
 /** Interactive locators kept per page. */
-const MAX_INTERACTIVE = 15;
+const MAX_INTERACTIVE = 80;
 /** Select/radio options kept per field. */
-const MAX_OPTIONS = 12;
+const MAX_OPTIONS = 60;
 /** Selector candidates kept per element, best priority first. */
-const MAX_SELECTORS = 3;
+const MAX_SELECTORS = 6;
 /** Character cap on any single free-text value we forward to the model. */
-const MAX_TEXT = 120;
+const MAX_TEXT = 400;
 
 export interface HeadingSummary {
   level: number;
@@ -179,7 +196,7 @@ export function summariseInventory(inv: SiteInventory): InventorySummary {
     // Observed edges first: they are the ones worth planning a journey along.
     transitions: [...inv.transitions]
       .sort((a, b) => Number(b.observed) - Number(a.observed))
-      .slice(0, 60)
+      .slice(0, 200)
       .map((t) => ({ from: t.from, to: t.to, via: clip(t.viaControl, 80), observed: t.observed })),
   };
 }
@@ -195,8 +212,8 @@ export function summarisePage(page: PageNode): PageSummary {
     headings: page.headings.slice(0, MAX_HEADINGS).map((h) => ({ level: h.level, text: clip(h.text) })),
     sections: page.sections
       .filter((s) => s.text.length > 0)
-      .slice(0, 10)
-      .map((s) => ({ heading: clip(s.heading, 80), text: clip(s.text, 120) })),
+      .slice(0, 24)
+      .map((s) => ({ heading: clip(s.heading, 160), text: clip(s.text, 400) })),
     landmarks: page.landmarks,
     formCount: page.forms.length,
     mutatingFormCount: page.forms.filter((f) => f.mutating).length,
@@ -273,7 +290,7 @@ export interface PageDetail extends PageSummary {
  * accessibility state — that is what makes `toHaveAttribute('aria-pressed', …)`
  * a meaningful assertion rather than a guess.
  */
-function ariaStateLines(snapshot: string | null, limit = 20): string[] {
+function ariaStateLines(snapshot: string | null, limit = 80): string[] {
   if (snapshot === null) return [];
   const out: string[] = [];
   for (const line of snapshot.split('\n')) {
@@ -281,7 +298,7 @@ function ariaStateLines(snapshot: string | null, limit = 20): string[] {
     // `level` is deliberately excluded: a heading level is structure, not a state
     // that toggles, and including it buried the real signal in heading noise.
     if (/\[(pressed|checked|expanded|selected|disabled)\b[^\]]*\]/.test(line)) {
-      out.push(clip(line.trim(), 120));
+      out.push(clip(line.trim(), 300));
     }
   }
   return out;
@@ -305,7 +322,7 @@ export type DetailLevel = 'full' | 'thin';
 export function summarisePageThin(page: PageNode): PageDetail {
   return {
     ...summarisePage(page),
-    sections: page.sections.slice(0, 4).map((s) => ({ heading: clip(s.heading, 80), text: clip(s.text, 100) })),
+    sections: page.sections.slice(0, 10).map((s) => ({ heading: clip(s.heading, 120), text: clip(s.text, 240) })),
     storageKeys: [],
     ariaState: [],
     observed: [],
@@ -315,8 +332,8 @@ export function summarisePageThin(page: PageNode): PageDetail {
       ...summariseForm(form),
       fields: [],
     })),
-    interactive: bestSelectors(page.interactive, 6),
-    consoleErrors: page.consoleErrors.slice(0, 2).map((e) => clip(e, 120)),
+    interactive: bestSelectors(page.interactive, 20),
+    consoleErrors: page.consoleErrors.slice(0, 5).map((e) => clip(e, 240)),
   };
 }
 
@@ -328,7 +345,7 @@ export function summarisePageThin(page: PageNode): PageDetail {
  * settle time, which is the difference between a reliable assertion and a flaky
  * one.
  */
-function describeInteractions(page: PageNode, limit = 12): string[] {
+function describeInteractions(page: PageNode, limit = 60): string[] {
   const out: string[] = [];
   for (const outcome of page.interactions) {
     if (out.length >= limit) break;
@@ -337,12 +354,17 @@ function describeInteractions(page: PageNode, limit = 12): string[] {
     const facts: string[] = [];
     if (outcome.urlChanged && outcome.urlAfter !== null) facts.push(`navigates to ${outcome.urlAfter}`);
     if (outcome.dialog !== null) {
-      facts.push(`opens a native ${outcome.dialog.type} saying "${clip(outcome.dialog.message, 80)}"`);
+      facts.push(`opens a native ${outcome.dialog.type} saying "${clip(outcome.dialog.message, 200)}"`);
     }
-    if (outcome.appeared.length > 0) facts.push(`reveals ${outcome.appeared.slice(0, 4).join(', ')}`);
-    if (outcome.disappeared.length > 0) facts.push(`removes ${outcome.disappeared.slice(0, 3).join(', ')}`);
-    if (outcome.requests.length > 0) facts.push(`triggers ${outcome.requests.slice(0, 3).join(', ')}`);
-    if (outcome.consoleErrors.length > 0) facts.push(`logs a console error`);
+    if (outcome.appeared.length > 0) facts.push(`reveals ${outcome.appeared.slice(0, 12).join(', ')}`);
+    if (outcome.disappeared.length > 0) facts.push(`removes ${outcome.disappeared.slice(0, 10).join(', ')}`);
+    if (outcome.requests.length > 0) facts.push(`triggers ${outcome.requests.slice(0, 8).join(', ')}`);
+    // The message matters: an interaction that logs an error is a defect the
+    // generator should assert on, and "logs a console error" is not enough to
+    // write that assertion from.
+    if (outcome.consoleErrors.length > 0) {
+      facts.push(`logs console error(s): ${outcome.consoleErrors.slice(0, 3).map((e) => clip(e, 160)).join(' | ')}`);
+    }
     if (facts.length === 0) facts.push('produces no observable change');
     if (outcome.settleMs !== null && outcome.settleMs > 400) facts.push(`settles after ~${outcome.settleMs}ms`);
 
@@ -356,13 +378,13 @@ export function summarisePageDetail(page: PageNode): PageDetail {
     ...summarisePage(page),
     // Full prose here, not the clipped form: this is what the planner reads when
     // deciding what a section is for.
-    sections: page.sections.map((s) => ({ heading: clip(s.heading, 160), text: clip(s.text, 400) })),
-    storageKeys: (page.state?.localStorageKeys ?? []).slice(0, 15).map((k) => `${k.key} (${k.type})`),
+    sections: page.sections.map((s) => ({ heading: clip(s.heading, 200), text: clip(s.text, 1_500) })),
+    storageKeys: (page.state?.localStorageKeys ?? []).slice(0, 40).map((k) => `${k.key} (${k.type})`),
     ariaState: ariaStateLines(page.state?.ariaSnapshot ?? null),
     observed: describeInteractions(page),
     forms: page.forms.map(summariseForm),
     interactive: bestSelectors(page.interactive, MAX_INTERACTIVE),
-    consoleErrors: page.consoleErrors.slice(0, 10).map((e) => clip(e, 200)),
+    consoleErrors: page.consoleErrors.slice(0, 25).map((e) => clip(e, 400)),
   };
 }
 

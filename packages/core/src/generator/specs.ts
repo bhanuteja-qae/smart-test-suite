@@ -4,7 +4,7 @@ import { selectorCatalogue, summarisePageDetail } from '../llm/chunk.js';
 import { render } from '../llm/prompts.js';
 import type { TestCase, TestDataSet, TestPlan } from '../types/plan.js';
 import type { ApiEndpoint, PageNode, SiteInventory } from '../types/site.js';
-import { renderConsoleBlock } from './console.js';
+import { renderHealthBlock } from './health.js';
 import { fixtureKeysFor, rewriteDataRef } from './fixtures.js';
 
 /**
@@ -113,7 +113,7 @@ export async function generateSpecs(
       // Console health is boilerplate: render it deterministically rather than
       // asking a model to reinvent listener plumbing it previously got wrong.
       if (testCase.category === 'console') {
-        blocks.push(renderConsoleBlock(testCase, page));
+        blocks.push(renderHealthBlock(testCase, page));
         onLog('debug', `generate: ${testCase.id} rendered deterministically (console category)`);
         continue;
       }

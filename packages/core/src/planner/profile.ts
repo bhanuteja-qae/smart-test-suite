@@ -16,9 +16,9 @@ import type { SiteInventory } from '../types/site.js';
  */
 
 /** Headroom left for the model's own answer. */
-const RESPONSE_RESERVE_TOKENS = 4_000;
+const RESPONSE_RESERVE_TOKENS = 24_000;
 /** Headroom for the prompt's fixed instruction text. */
-const INSTRUCTION_RESERVE_TOKENS = 2_000;
+const INSTRUCTION_RESERVE_TOKENS = 8_000;
 /** Share of the trimmed budget endpoints may occupy. */
 const ENDPOINT_BUDGET_SHARE = 0.25;
 
@@ -28,7 +28,7 @@ export async function analyseSite(
   onLog: LogFn,
 ): Promise<SiteProfile> {
   const budget = Math.max(
-    2_000,
+    8_000,
     llm.config.contextBudget - RESPONSE_RESERVE_TOKENS - INSTRUCTION_RESERVE_TOKENS,
   );
 

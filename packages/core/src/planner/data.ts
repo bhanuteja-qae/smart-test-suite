@@ -15,10 +15,10 @@ import type { FormModel, SiteInventory } from '../types/site.js';
  */
 
 /** Headroom left for the model's own answer — test data is verbose. */
-const RESPONSE_RESERVE_TOKENS = 8_000;
+const RESPONSE_RESERVE_TOKENS = 32_000;
 /** Headroom for the prompt's fixed instruction text. */
-const INSTRUCTION_RESERVE_TOKENS = 2_000;
-const MIN_BATCH_BUDGET_TOKENS = 1_500;
+const INSTRUCTION_RESERVE_TOKENS = 8_000;
+const MIN_BATCH_BUDGET_TOKENS = 8_000;
 
 /** Categories that imply "fill this page's forms" even without an explicit dataRef. */
 const FORM_CATEGORIES = new Set(['form-validation', 'form-submit']);

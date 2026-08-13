@@ -1,0 +1,13 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="iso-8859-1"><title>Dirty</title></head>
+<body>
+<h1>Dirty page</h1>
+<p>Welcome back, {{user.displayName}} — your balance is NaN.</p>
+<p>Selected item: [object Object]</p>
+<img src="missing-image.png" alt="broken">
+<div id="dupe">one</div><div id="dupe">two</div><div id="dupe">three</div>
+<script src="/does-not-exist.js"></script>
+<script>
+  fetch('/api/missing');
+  null.someProperty;
+</script>
+</body></html>

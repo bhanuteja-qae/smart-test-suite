@@ -25,11 +25,11 @@ export interface PlanOptions {
 }
 
 /** Headroom left for the model's own answer. */
-const RESPONSE_RESERVE_TOKENS = 8_000;
+const RESPONSE_RESERVE_TOKENS = 32_000;
 /** Headroom for the prompt's fixed instruction text. */
-const INSTRUCTION_RESERVE_TOKENS = 2_000;
+const INSTRUCTION_RESERVE_TOKENS = 8_000;
 /** Never batch below this, however small the configured budget is. */
-const MIN_CHUNK_BUDGET_TOKENS = 2_000;
+const MIN_CHUNK_BUDGET_TOKENS = 8_000;
 
 export async function planTests(
   inv: SiteInventory,

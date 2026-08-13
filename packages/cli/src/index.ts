@@ -58,6 +58,27 @@ function fail(message: string): never {
   process.exit(1);
 }
 
+/**
+ * Read a numeric env var, or `undefined` if unset/blank.
+ *
+ * Returning `undefined` rather than a fallback matters: it lets the zod schema
+ * own the default. `Number(process.env.X ?? 100_000)` duplicates the default in
+ * a second place, and the two drift.
+ */
+function envNumber(name: string): number | undefined {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === '') return undefined;
+  const value = Number(raw);
+  if (!Number.isFinite(value)) fail(`${name} must be a number, got ${JSON.stringify(raw)}`);
+  return value;
+}
+
+function envInt(name: string): number | undefined {
+  const value = envNumber(name);
+  if (value !== undefined && !Number.isInteger(value)) fail(`${name} must be a whole number, got ${value}`);
+  return value;
+}
+
 function projectDir(id: string): string {
   if (!/^[a-z0-9-]+$/.test(id)) fail(`invalid project id: ${JSON.stringify(id)}`);
   return path.join(DATA_DIR, 'projects', id);
@@ -130,7 +151,11 @@ async function makeLlm(stage: Stage): Promise<LlmClient> {
     baseUrl: process.env.LLM_BASE_URL ?? 'https://openrouter.ai/api/v1',
     apiKey,
     model,
-    contextBudget: Number(process.env.LLM_CONTEXT_BUDGET ?? 100_000),
+    // Undefined rather than a literal, so the schema default is the single place
+    // these numbers live.
+    contextBudget: envInt('LLM_CONTEXT_BUDGET'),
+    maxOutputTokens: envInt('LLM_MAX_OUTPUT_TOKENS'),
+    temperature: envNumber('LLM_TEMPERATURE'),
   });
   if (!parsed.success) fail(`bad LLM config: ${parsed.error.issues[0]?.message ?? 'unknown'}`);
   log('info', `${stage}: using model ${model}${override !== undefined && override !== '' ? ' (stage override)' : ''}`);
@@ -351,7 +376,8 @@ async function main(): Promise<void> {
         `  data      generate form test data              -> testdata.json\n` +
         `  generate  write specs, fixtures, page objects and playwright.config.ts\n` +
         `  test      run the generated suite\n\n` +
-        `Env: DATA_DIR, LLM_BASE_URL, LLM_API_KEY, LLM_MODEL, LLM_CONTEXT_BUDGET\n`,
+        `Env: DATA_DIR, LLM_BASE_URL, LLM_API_KEY, LLM_MODEL, LLM_MODEL_<STAGE>,\n` +
+        `     LLM_CONTEXT_BUDGET, LLM_MAX_OUTPUT_TOKENS, LLM_TEMPERATURE\n`,
     );
     process.exit(stage === undefined && values['help'] !== true ? 1 : 0);
   }

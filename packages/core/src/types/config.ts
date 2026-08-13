@@ -5,8 +5,26 @@ export const LlmConfig = z.object({
   baseUrl: z.string().url(),
   apiKey: z.string().min(1),
   model: z.string().min(1),
-  /** Max prompt tokens before the planner chunks the inventory across calls. */
-  contextBudget: z.number().int().positive().default(100_000),
+  /**
+   * Max prompt tokens before the planner chunks the inventory across calls.
+   *
+   * Defaults high on purpose. Every model this is realistically pointed at has a
+   * window measured in hundreds of thousands of tokens, and the cost of batching
+   * is not money — it is that each batch is a separate call with no memory of the
+   * others, so a plan split across four batches cannot reason about the site as a
+   * whole. Fewer, larger calls produce better plans. Lower it only for a provider
+   * that genuinely has a small window.
+   */
+  contextBudget: z.number().int().positive().default(600_000),
+  /**
+   * Provider `max_tokens` for every call.
+   *
+   * On reasoning models this covers thinking tokens as well as the answer, so a
+   * tight value does not merely truncate the output — it truncates the model's
+   * working out and returns a worse answer that still parses. Generous by
+   * default; a provider that charges by output token can turn it down.
+   */
+  maxOutputTokens: z.number().int().positive().default(32_000),
   temperature: z.number().min(0).max(2).default(0.2),
   maxRetries: z.number().int().min(0).default(2),
 });

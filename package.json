@@ -13,7 +13,8 @@
     "test": "pnpm -r test",
     "dev:server": "pnpm --filter=@sts/server dev",
     "dev:web": "pnpm --filter=@sts/web dev",
-    "cli": "pnpm --filter=@sts/cli start"
+    "cli": "pnpm --filter=@sts/cli start",
+    "verify:battery": "node scripts/verify-health-battery.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
