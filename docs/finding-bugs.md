@@ -69,9 +69,33 @@ sampling them makes no sense: run all of them on all pages.
 | Leaked template placeholder | `[object Object]`, `{{expr}}`, `${expr}`, `NaN` in visible text | shipped |
 | Duplicate DOM `id` | the HTML spec requires uniqueness — no app spec needed | shipped |
 | Wrong document encoding | `document.characterSet !== 'UTF-8'` | shipped |
+| Content covered by an ad | a first-party control whose hit-test returns a cross-origin frame | shipped |
+| Text rendered on top of text | two unrelated text runs whose glyph rectangles overlap by a third or more | shipped |
 | Broken internal link | same-origin `href` returning 4xx/5xx | not yet |
 | Renderer crash | a `crash` event on the page | not yet |
 | Hang | action exceeds a wall-clock budget with no DOM change and no request in flight | not yet |
+
+### Layout defects are implicit oracles too, if you measure them
+
+"Does this page look right" is a judgement and belongs in Tier 4. But two
+layout questions are measurements, and the distinction is the browser's own
+hit-testing:
+
+- **Is this control covered?** `document.elementFromPoint` answers exactly what
+  would receive a click at a point. If the answer at a link's centre is a
+  cross-origin frame, the user cannot click that link. No spec required.
+- **Is this text on top of that text?** Compare the *glyph* rectangles of two
+  text runs, taken from a `Range`. Element boxes will not do — they are far
+  larger than their letters and report collisions between things that visibly
+  do not touch. Nor will `elementFromPoint`: it hit-tests boxes, and text that
+  has overflowed its container is by definition outside its own box, which is
+  the commonest way this defect happens.
+
+**Measure both again after opening things.** Collapsed markup lies. A menu
+label that fits while its group is shut can overflow the moment it opens and
+land on the submenu beneath it, and the closed page shows no sign of it. Open
+the page's disclosure controls one at a time — reloading between them, so the
+finding can name which control caused it — and re-measure in each state.
 
 Implemented in `packages/core/src/generator/health.ts`, rendered
 deterministically. **No model writes any of this**, because a model asked to

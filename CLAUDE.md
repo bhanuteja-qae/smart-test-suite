@@ -232,13 +232,22 @@ uncompilable in the editor where someone actually meets it.
 
 Two different things, deliberately kept apart:
 
-- **`generator/health.ts` → `expectReachableContent`.** Asserts. Uses
-  `document.elementFromPoint` — the browser's own hit-testing — to ask what is on
-  top at each interactive element's centre. Only one thing fails a run: a
-  first-party control covered by a **cross-origin frame**, i.e. an advert over a
-  link. Overlaps by the site's own elements, clipped text, viewport overflow and
-  sub-8px targets are annotated, not asserted, because a sticky header over
-  mid-scroll content is usually a decision.
+- **`generator/health.ts` → `scanLayout`.** Asserts on two things, both
+  measurements rather than opinions: a first-party control covered by a
+  **cross-origin frame** (an advert over a link — `elementFromPoint` is the
+  browser's own hit-testing, so the user genuinely cannot click it), and **text
+  rendered on top of text**. Overlaps between the site's own boxes, clipped
+  text, viewport overflow and sub-8px targets are annotated, not asserted.
+  - Text collision compares **glyph rectangles from a `Range`**, not element
+    boxes and not `elementFromPoint`. Element boxes are far larger than their
+    letters and report collisions between things that visibly do not touch;
+    `elementFromPoint` hit-tests boxes, and overflowed text is by definition
+    outside its own box — which is exactly how the defect usually happens.
+  - **`expectReachableAfterExpanding` re-measures with menus open.** Collapsed
+    markup lies: demoqa's sidebar labels only land on the submenu once the group
+    is expanded. Controls come from the crawl's observed interactions where
+    available, else accessible names, else `aria-expanded`/`<summary>`. The page
+    reloads between controls so a finding can name what caused it.
 - **`vision/` → the `vision` stage.** Never asserts. Sends screenshots to a
   multimodal model with the crawl's measurements beside them, writes
   `visual.json`. Every observation must declare `measured` (quote the

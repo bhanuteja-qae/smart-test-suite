@@ -77,10 +77,13 @@ banner slot's positioning, not the ad strategy.**
 
 Two things the ads are *not* responsible for, and which are the site's own CSS:
 
-- **The sidebar accordion overflows on every page.** Multi-word menu labels
-  exceed their fixed-height containers; on `/login`, "Book Store Application"
-  renders on top of the "Login" row and "Alerts, Frame & Windows" on top of
-  "Widgets". One fix would resolve it site-wide.
+- **The sidebar accordion overflows on every page, and worst once it is
+  opened.** Multi-word menu labels exceed their fixed-height containers; on
+  `/login`, "Book Store Application" renders on top of the "Login" row and
+  "Alerts, Frame & Windows" on top of "Widgets". The overlap only exists in the
+  *expanded* state — with the group shut there is no submenu to collide with,
+  so a check that only measures the page as it loads sees nothing at all. One
+  CSS fix would resolve it site-wide.
 - **Unfilled ad slots keep their reserved height**, leaving patterned
   rectangles down the right rail and inside the landing-page cards. Reserving
   the space is right — it is what stops content jumping — but the container
@@ -107,6 +110,8 @@ This one is harder to game.
 | 5 | Generated code compiles under `strict` + `noUncheckedIndexedAccess` + `noUnusedLocals` | **verified** in `scripts/verify-health-battery.mjs` |
 | 5a | The bottom banner covering the sidebar is caught as `content covered by a third-party frame` on `/webtables` and `/text-box` | detection **verified** against a seeded fixture; needs a live run to confirm on demoqa |
 | 5b | Ads in the right rail on `/login` produce **no** occlusion finding | expected pass — the check keys on hit-testing, and nothing is over those links |
+| 5c | Expanding a sidebar group on `/login` reports `text rendered behind other text` for "Book Store Application" over "Login" | detection **verified** against a seeded fixture; needs a live run to confirm on demoqa |
+| 5d | The same page with all groups **collapsed** reports no text collision | expected pass — verified on the fixture, where the closed state measures clean |
 | 6 | No test fills a field from a fixture key that does not match it | prompt rule added; not yet enforced in the validator |
 | 7 | No test asserts a success path requiring credentials nobody supplied | prompt rule added; not yet enforced |
 
