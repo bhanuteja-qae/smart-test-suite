@@ -5,6 +5,7 @@ import { render } from '../llm/prompts.js';
 import type { TestCase, TestDataSet, TestPlan } from '../types/plan.js';
 import type { ApiEndpoint, PageNode, SiteInventory } from '../types/site.js';
 import { HEALTH_IMPORT, HEALTH_SUPPORT_PATH, renderHealthBlock, renderHealthSupport } from './health.js';
+import { splitEndpoints } from '../api/firstparty.js';
 import { fixtureKeysFor, rewriteDataRef } from './fixtures.js';
 
 /**
@@ -179,8 +180,24 @@ export async function generateSpecs(
   }
 
   // ----------------------------------------------------------------- API specs
-  if (apiCases.length > 0 && inv.endpoints.length > 0) {
-    for (const [group, endpoints] of groupEndpoints(selectEndpoints(inv.endpoints, apiCases), onLog)) {
+  //
+  // First-party only. Capture records every request the browser makes; on demoqa
+  // that was nineteen endpoints of which seventeen belonged to Google's ad stack
+  // and reCAPTCHA. Generating tests against those spends model calls producing a
+  // suite that exercises somebody else's servers.
+  const { firstParty, thirdParty } = splitEndpoints(inv);
+  if (thirdParty.length > 0) {
+    onLog(
+      'info',
+      `generate: ignoring ${thirdParty.length} third-party endpoint(s) — ` +
+        `${thirdParty
+          .slice(0, 4)
+          .map((e) => e.urlPattern)
+          .join(', ')}${thirdParty.length > 4 ? ', …' : ''}`,
+    );
+  }
+  if (apiCases.length > 0 && firstParty.length > 0) {
+    for (const [group, endpoints] of groupEndpoints(selectEndpoints(firstParty, apiCases), onLog)) {
       const specId = `api-${group}`;
       const relativePath = `tests/${group}.api.spec.ts`;
       const block = await generateApiSpec(specId, endpoints, fixtureKeys, llm, onLog);
@@ -198,7 +215,12 @@ export async function generateSpecs(
       );
     }
   } else if (apiCases.length > 0) {
-    onLog('warn', 'generate: the plan has API cases but the crawl captured no endpoints');
+    onLog(
+      'warn',
+      inv.endpoints.length === 0
+        ? 'generate: the plan has API cases but the crawl captured no endpoints'
+        : `generate: the plan has API cases but all ${inv.endpoints.length} captured endpoint(s) are third-party`,
+    );
   }
 
   return files;

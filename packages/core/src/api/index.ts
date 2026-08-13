@@ -8,3 +8,5 @@ export {
   schemaToShape,
 } from './openapi.js';
 export type { OpenApiProbeOptions, OpenApiProbeResult } from './openapi.js';
+export { isFirstParty, splitEndpoints } from './firstparty.js';
+export type { EndpointSplit } from './firstparty.js';

@@ -1,3 +1,4 @@
+import { splitEndpoints } from '../api/firstparty.js';
 import type { ApiEndpoint, FieldModel, FormModel, PageNode, SelectorCandidate, SiteInventory } from '../types/site.js';
 
 /**
@@ -192,7 +193,10 @@ export function summariseInventory(inv: SiteInventory): InventorySummary {
       pagesWithConsoleErrors: inv.pages.filter((p) => p.consoleErrors.length > 0).length,
     },
     pages: inv.pages.map(summarisePage),
-    endpoints: inv.endpoints.map(summariseEndpoint),
+    // First-party only. Network capture sees every request the browser makes,
+    // and on an ad-supported site that is overwhelmingly not the site — telling
+    // the profiler that demoqa exposes `/gampad/ads` is simply false.
+    endpoints: splitEndpoints(inv).firstParty.map(summariseEndpoint),
     // Observed edges first: they are the ones worth planning a journey along.
     transitions: [...inv.transitions]
       .sort((a, b) => Number(b.observed) - Number(a.observed))

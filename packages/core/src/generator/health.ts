@@ -98,6 +98,21 @@ export function renderHealthSupport(): string {
  */
 import { expect, type Page, type Response, type TestInfo } from '@playwright/test';
 
+/**
+ * Console errors that are not defects, whatever their origin.
+ *
+ * Kept deliberately short, and each entry has to earn its place — an ignore list
+ * is where a health check goes to die. Add to it only when the message is
+ * *definitionally* not a failure, never because a failure is inconvenient.
+ */
+const CONSOLE_IGNORE: readonly RegExp[] = [
+  // A Content-Security-Policy in Report-Only mode is, by the spec's own
+  // definition, not enforced — the site is collecting data on a policy it has
+  // not switched on. Failing a test on a violation the site deliberately chose
+  // not to block is asserting against the author's stated intent.
+  /^\\[Report Only\\]/,
+];
+
 export interface HealthWatcher {
   pageErrors: string[];
   consoleErrors: string[];
@@ -134,10 +149,12 @@ export function watchHealth(page: Page, origin: string): HealthWatcher {
   page.on('console', (message) => {
     // Warnings are routine — deprecation notices, dev-mode chatter. Only errors.
     if (message.type() !== 'error') return;
+    const text = message.text();
+    if (CONSOLE_IGNORE.some((pattern) => pattern.test(text))) return;
     const from = message.location().url;
     // No source URL means the document itself, so treat it as ours.
     const ours = from === undefined || from === '' || mine(from);
-    (ours ? w.consoleErrors : w.thirdParty).push(\`\${message.text()} (\${from})\`);
+    (ours ? w.consoleErrors : w.thirdParty).push(\`\${text} (\${from})\`);
   });
 
   page.on('requestfailed', (request) => {
