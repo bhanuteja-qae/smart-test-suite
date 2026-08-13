@@ -1,3 +1,4 @@
+import { unsafeReason } from '../crawler/interact.js';
 import type { PageNode, TestCase } from '../types/index.js';
 
 /**
@@ -702,6 +703,13 @@ export function disclosureControls(page: PageNode, limit = 8): string[] {
 
   const names: string[] = [];
   for (const candidate of page.interactive) {
+    // The same safety rules the interaction sweep operates under. Without them
+    // this fallback would happily click "Submit" on a live site, in a test that
+    // is nominally about layout and is not behind the allowWrites gate — a
+    // read-only check quietly performing writes is exactly the class of mistake
+    // the sweep's guards exist to prevent, and it does not stop being one
+    // because the caller is measuring pixels.
+    if (unsafeReason(candidate, () => false) !== null) continue;
     // Links navigate; buttons and headings toggle. Only the latter can reveal
     // a layout defect on the page we are standing on.
     if (/getByRole\('link'/.test(candidate.expression)) continue;
