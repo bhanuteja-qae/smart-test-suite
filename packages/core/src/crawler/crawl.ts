@@ -7,6 +7,7 @@ import { ApiCapture } from '../api/capture.js';
 import { probeOpenApi } from '../api/openapi.js';
 import { extractPage } from '../inventory/extract.js';
 import { capturePageState } from '../inventory/state.js';
+import { sweepInteractions } from './interact.js';
 import { canonicaliseUrl, normaliseRoute } from '../inventory/routes.js';
 import { fetchRobots } from './robots.js';
 import { createThrottle, sleep } from './throttle.js';
@@ -318,6 +319,29 @@ async function visitPage(
 
     const vitals = await readVitals(page);
     const state = await capturePageState(page, context);
+
+    // Observe rather than guess. Off unless the project opted in — this is the
+    // only part of the crawl that acts on the site instead of reading it.
+    let interactions: PageNode['interactions'] = [];
+    if (policy.observeInteractions) {
+      interactions = await sweepInteractions({
+        page,
+        candidates: extracted.interactive,
+        isExcluded: (value: string) => policy.excludePatterns.some((pattern) => value.includes(pattern)),
+        max: policy.maxInteractionsPerPage,
+        onLog,
+      }).catch((error: unknown) => {
+        onLog('warn', `sweep failed on ${item.url}: ${describeError(error)}`);
+        return [];
+      });
+      const observed = interactions.filter((o) => o.skippedReason === null).length;
+      const dialogs = interactions.filter((o) => o.dialog !== null).length;
+      const newRequests = interactions.reduce((total, o) => total + o.requests.length, 0);
+      onLog(
+        'info',
+        `sweep: ${observed} control(s) operated, ${dialogs} dialog(s), ${newRequests} click-triggered request(s)`,
+      );
+    }
     const spaRoutes = policy.discoverSpaRoutes ? await readSpaRoutes(page) : [];
 
     let screenshotPath: string | null = null;
@@ -345,6 +369,7 @@ async function visitPage(
       headings: extracted.headings,
       sections: extracted.sections,
       state,
+      interactions,
       landmarks: extracted.landmarks,
       forms: extracted.forms,
       interactive: extracted.interactive,

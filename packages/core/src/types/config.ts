@@ -24,6 +24,17 @@ export const CrawlPolicy = z.object({
   navigationTimeoutMs: z.number().int().positive().default(30_000),
   /** Discover SPA routes by hooking History.pushState/replaceState. */
   discoverSpaRoutes: z.boolean().default(true),
+  /**
+   * Operate safe controls and record what happens.
+   *
+   * OFF by default: this is the first thing the crawler does that *acts* on a
+   * site rather than observing one. Submit buttons, destructive-sounding
+   * controls and excluded paths are never touched, but the honest default for
+   * a stranger's site is still no.
+   */
+  observeInteractions: z.boolean().default(false),
+  /** Controls operated per page when the sweep is on. */
+  maxInteractionsPerPage: z.number().int().min(0).default(12),
   /** Glob-ish path fragments to never visit. */
   excludePatterns: z.array(z.string()).default(['/logout', '/signout', '/delete']),
   userAgent: z.string().default('SmartTestSuite/0.1 (+automated testing)'),

@@ -241,6 +241,8 @@ export interface PageDetail extends PageSummary {
   storageKeys: string[];
   /** ARIA tree lines carrying assertable state (pressed, checked, expanded…). */
   ariaState: string[];
+  /** What was observed when controls were operated. Empty unless the sweep ran. */
+  observed: string[];
   forms: FormSummary[];
   interactive: SelectorSummary[];
   consoleErrors: string[];
@@ -295,6 +297,7 @@ export function summarisePageThin(page: PageNode): PageDetail {
     sections: page.sections.slice(0, 4).map((s) => ({ heading: clip(s.heading, 80), text: clip(s.text, 100) })),
     storageKeys: [],
     ariaState: [],
+    observed: [],
     // Forms still matter for deciding *whether* a page is worth planning against,
     // but their fields and per-field selectors are the bulk of the cost.
     forms: page.forms.map((form) => ({
@@ -306,6 +309,37 @@ export function summarisePageThin(page: PageNode): PageDetail {
   };
 }
 
+/**
+ * Observed interaction outcomes, as sentences a model can act on.
+ *
+ * This is the antidote to the tool's defining failure. Rather than inviting a
+ * guess about what a control does, state what it was seen to do — including the
+ * settle time, which is the difference between a reliable assertion and a flaky
+ * one.
+ */
+function describeInteractions(page: PageNode, limit = 12): string[] {
+  const out: string[] = [];
+  for (const outcome of page.interactions) {
+    if (out.length >= limit) break;
+    if (outcome.skippedReason !== null) continue;
+
+    const facts: string[] = [];
+    if (outcome.urlChanged && outcome.urlAfter !== null) facts.push(`navigates to ${outcome.urlAfter}`);
+    if (outcome.dialog !== null) {
+      facts.push(`opens a native ${outcome.dialog.type} saying "${clip(outcome.dialog.message, 80)}"`);
+    }
+    if (outcome.appeared.length > 0) facts.push(`reveals ${outcome.appeared.slice(0, 4).join(', ')}`);
+    if (outcome.disappeared.length > 0) facts.push(`removes ${outcome.disappeared.slice(0, 3).join(', ')}`);
+    if (outcome.requests.length > 0) facts.push(`triggers ${outcome.requests.slice(0, 3).join(', ')}`);
+    if (outcome.consoleErrors.length > 0) facts.push(`logs a console error`);
+    if (facts.length === 0) facts.push('produces no observable change');
+    if (outcome.settleMs !== null && outcome.settleMs > 400) facts.push(`settles after ~${outcome.settleMs}ms`);
+
+    out.push(`${outcome.control} → ${facts.join('; ')}`);
+  }
+  return out;
+}
+
 export function summarisePageDetail(page: PageNode): PageDetail {
   return {
     ...summarisePage(page),
@@ -314,6 +348,7 @@ export function summarisePageDetail(page: PageNode): PageDetail {
     sections: page.sections.map((s) => ({ heading: clip(s.heading, 160), text: clip(s.text, 400) })),
     storageKeys: (page.state?.localStorageKeys ?? []).slice(0, 15).map((k) => `${k.key} (${k.type})`),
     ariaState: ariaStateLines(page.state?.ariaSnapshot ?? null),
+    observed: describeInteractions(page),
     forms: page.forms.map(summariseForm),
     interactive: bestSelectors(page.interactive, MAX_INTERACTIVE),
     consoleErrors: page.consoleErrors.slice(0, 10).map((e) => clip(e, 200)),

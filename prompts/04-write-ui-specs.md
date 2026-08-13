@@ -122,6 +122,16 @@ test('<test case title>', async ({ page, allowWrites }) => {
 - For a link or button that opens a **new tab**, `page.waitForEvent('popup')` *is* correct — popups do not block. Await the popup promise alongside the click, then assert on the returned page.
 - If a page's risk notes say dialogs are unhandled or dangerous here, prefer a test that does not trigger one at all.
 
+**Observed behaviour**
+
+The page detail may include `observed` — what actually happened when the crawler operated each control. Treat it as ground truth and write the assertion that matches it:
+
+- "navigates to X" → assert `toHaveURL`, not that the current page is still visible.
+- "opens a native alert saying …" → register `page.on('dialog', d => d.accept())` **before** the click, exactly as the dialog rules below require.
+- "reveals …" → assert that element becomes visible.
+- "settles after ~900ms" → the web-first assertion already retries; do not add a wait, but do assert on the revealed element rather than on something present immediately.
+- "produces no observable change" → do not invent an effect. Pick a different assertion or leave the case out.
+
 **State the UI cannot show you**
 
 The page detail may include `storageKeys` (localStorage present after load) and `ariaState` (accessibility-tree lines carrying assertable state). Prefer these over appearance when the test case is about state — a rendered header can lie about being logged in, and a button can look pressed while `aria-pressed` never updated.

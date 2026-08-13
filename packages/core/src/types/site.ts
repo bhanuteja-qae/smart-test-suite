@@ -103,6 +103,39 @@ export const PageState = z.object({
 });
 export type PageState = z.infer<typeof PageState>;
 
+/**
+ * What actually happened when a control was operated.
+ *
+ * Every wrong assertion the tool has produced concerned behaviour it never
+ * observed: a form that navigates to an error page instead of staying put, a
+ * URL that never gained the expected query string, a dialog nobody knew fired.
+ * The planner was asked to predict post-interaction state from static markup,
+ * and it guessed plausibly and wrongly.
+ *
+ * This records the answer instead of inviting a guess.
+ */
+export const InteractionOutcome = z.object({
+  /** The candidate expression that was operated. */
+  control: z.string(),
+  trigger: z.enum(['click', 'check']),
+  /** URL after the interaction settled; unchanged means it stayed put. */
+  urlAfter: z.string().nullable().default(null),
+  urlChanged: z.boolean().default(false),
+  /** Accessible names that were not on the page before. */
+  appeared: z.array(z.string()).default([]),
+  disappeared: z.array(z.string()).default([]),
+  /** A native dialog fired — the hazard that previously deadlocked a whole run. */
+  dialog: z.object({ type: z.string(), message: z.string() }).nullable().default(null),
+  /** Requests this control triggered that plain navigation never did. */
+  requests: z.array(z.string()).default([]),
+  consoleErrors: z.array(z.string()).default([]),
+  /** How long the resulting change took to settle — informs waiting strategy. */
+  settleMs: z.number().int().nullable().default(null),
+  /** Set when the control was deliberately not operated. */
+  skippedReason: z.string().nullable().default(null),
+});
+export type InteractionOutcome = z.infer<typeof InteractionOutcome>;
+
 export const PageNode = z.object({
   url: z.string().url(),
   /** Path with numeric/uuid segments replaced by :id, for grouping. */
@@ -117,6 +150,8 @@ export const PageNode = z.object({
   sections: z.array(PageSection).default([]),
   /** Storage, cookies and the accessibility tree, captured after load. */
   state: PageState.nullable().default(null),
+  /** What happened when controls were operated. Empty unless the sweep ran. */
+  interactions: z.array(InteractionOutcome).default([]),
   landmarks: z.array(z.string()).default([]),
   forms: z.array(FormModel).default([]),
   /**
