@@ -1,0 +1,174 @@
+{
+  "_note": [
+    "A worked example of prompt 07's output, produced by reading the real demoqa",
+    "screenshots from run 3 (data/projects/test3-ec94fb/screenshots). It is here as",
+    "the quality bar: this is what a useful visual review looks like, and it is what",
+    "the prompt should be tuned against when its output drifts.",
+    "",
+    "Every observation here is 'observed' or 'judgement', and none is 'measured'.",
+    "That is correct: run 3 predates the occlusion measurement, so there were no",
+    "measurements to quote. Labelling the banner overlap 'measured' would have been",
+    "a lie, even though it is true and even though the tool now measures it. On a",
+    "fresh crawl the first observation on /webtables and /text-box should come back",
+    "as 'measured', quoting occludedByAd — and if it does not, the grounding is not",
+    "reaching the model.",
+    "",
+    "Note what is NOT in it. No contrast ratios or alt-text findings — accessibility",
+    "is out of scope. No pixel coordinates. No 'the layout could be improved'. Every",
+    "observation names where it is and what supports it, and says honestly whether",
+    "it is measured, observed, or an opinion."
+  ],
+  "projectId": "test3-ec94fb",
+  "generatedAt": "2026-08-13T18:00:00.000Z",
+  "model": "read-by-hand-from-the-screenshots",
+  "viewport": { "width": 1280, "height": 720 },
+  "pages": [
+    {
+      "routePattern": "/webtables",
+      "screenshotPath": "/data/projects/test3-ec94fb/screenshots/0010-webtables.png",
+      "impression": "A CRUD table with search, an Add button and row edit/delete icons. The table itself renders cleanly. The page furniture around it does not: a bottom banner advertisement lies across the left navigation, and the right rail stacks two ad units with unfilled slots between them.",
+      "observations": [
+        {
+          "summary": "The bottom banner advertisement covers four left-navigation items",
+          "where": "Left sidebar, from 'Links' downwards — the banner's left edge cuts through the middle of the menu",
+          "evidence": "observed",
+          "basis": "The 'Links', 'Broken - Images', 'Upload and Download' and 'Dynamic Properties' labels are visibly sliced by the banner's edge, showing as 'Linl', 'Bro - Imag', 'Upl Downl' and 'Dyr Proper'. The banner is opaque and sits over them.",
+          "impact": "blocks-use",
+          "guideline": "An advertisement must never sit on top of text, links, buttons or form fields"
+        },
+        {
+          "summary": "Sidebar section headers overflow their containers and collide with their own chevron icons",
+          "where": "Left sidebar, the grey 'Elements' header at the top",
+          "evidence": "observed",
+          "basis": "The word 'Elements' extends past the right edge of its grey box and runs into the expand/collapse chevron, which is itself clipped at the container boundary.",
+          "impact": "degrades-use",
+          "guideline": null
+        },
+        {
+          "summary": "The right rail leaves two large patterned rectangles between its ad units",
+          "where": "Right column, above and below the green banner",
+          "evidence": "observed",
+          "basis": "Faint triangle-patterned blocks with no creative in them, roughly the height of a standard unit. The pattern is the slot placeholder rather than a hole in the page.",
+          "impact": "cosmetic",
+          "guideline": "Empty or unfilled ad slots should collapse rather than leaving large blank rectangles"
+        }
+      ],
+      "adPlacement": {
+        "verdict": "covers-content",
+        "reasoning": "The bottom banner overlaps the primary navigation rather than occupying reserved space beneath it. Four navigation links are partly or wholly unclickable while it is displayed. The right-rail units are correctly placed in a rail, but their unfilled slots stay at full height instead of collapsing."
+      }
+    },
+    {
+      "routePattern": "/text-box",
+      "screenshotPath": "/data/projects/test3-ec94fb/screenshots/0007-text-box.png",
+      "impression": "A four-field form — name, email, and two address textareas — laid out clearly with a Submit button bottom right. The form area itself is one of the cleanest on the site. The surrounding chrome repeats the site-wide problems.",
+      "observations": [
+        {
+          "summary": "The bottom banner advertisement covers the lower left navigation and overlaps the right-rail ad above it",
+          "where": "Bottom of the page, spanning from the left sidebar across to the right column",
+          "evidence": "observed",
+          "basis": "'Upload and Download' and 'Dynamic Properties' are cut through by the banner's left edge. On its right, the banner's top edge crosses the bottom-left corner of the 'Oklahoma City AC Service' unit, so two advertisements are drawn over one another.",
+          "impact": "blocks-use",
+          "guideline": "An advertisement must never sit on top of text, links, buttons or form fields"
+        },
+        {
+          "summary": "The banner creative is itself clipped by its container",
+          "where": "Bottom banner, right-hand side",
+          "evidence": "observed",
+          "basis": "The headline reads 'First laptop? Love it!' with the exclamation running into the container's right edge — the creative is wider than the slot it was placed in.",
+          "impact": "cosmetic",
+          "guideline": "Serve a size that fits the breakpoint, or let the slot clip"
+        },
+        {
+          "summary": "The right rail mixes a paid unit and an unfilled slot with no visual separation from each other",
+          "where": "Right column",
+          "evidence": "judgement",
+          "basis": "The 'Installation service available' card and the 'Oklahoma City AC Service' card below it use the same weight and spacing as the page's own cards, so the boundary between site content and advertising is not obvious at a glance.",
+          "impact": "degrades-use",
+          "guideline": "Ads should be visually separable from real content"
+        }
+      ],
+      "adPlacement": {
+        "verdict": "covers-content",
+        "reasoning": "Same bottom-banner overlap as /webtables, and additionally one ad unit is drawn over another. The right rail is correctly positioned but not clearly delineated from the site's own cards."
+      }
+    },
+    {
+      "routePattern": "/login",
+      "screenshotPath": "/data/projects/test3-ec94fb/screenshots/0036-login.png",
+      "impression": "A two-field login with 'New User' and 'Login' buttons. No bottom banner on this page, so the ad placement is unobjectionable — but the sidebar defect is at its worst here, with menu labels overlapping each other.",
+      "observations": [
+        {
+          "summary": "Sidebar menu labels overflow their fixed-height boxes and overlap the item below",
+          "where": "Left sidebar — 'Book Store Application' over 'Login', and 'Alerts, Frame & Windows' over 'Widgets'",
+          "evidence": "observed",
+          "basis": "The word 'Application' is rendered on top of the 'Login' row, and the word 'Windows' on top of the 'Widgets' row. This is the site's own markup overlapping itself, not an advertisement.",
+          "impact": "degrades-use",
+          "guideline": null
+        },
+        {
+          "summary": "An empty bordered box sits below the login form",
+          "where": "Beneath the Login button, full width of the content column",
+          "evidence": "observed",
+          "basis": "A bordered rectangle with no content. Most likely the validation-message container, rendered before it has a message to hold rather than staying collapsed.",
+          "impact": "cosmetic",
+          "guideline": null
+        }
+      ],
+      "adPlacement": {
+        "verdict": "acceptable",
+        "reasoning": "A single unit in the right rail, outside the reading column, overlapping nothing. This is what the other pages should look like."
+      }
+    },
+    {
+      "routePattern": "/automation-practice-form",
+      "screenshotPath": "/data/projects/test3-ec94fb/screenshots/0016-automation-practice-form.png",
+      "impression": "The site's largest form — nine fields including radios, checkboxes, a file input and two dependent selects. Well laid out, and the ad sits in the rail without interfering.",
+      "observations": [
+        {
+          "summary": "The Submit button is flush against the footer boundary with no separating space",
+          "where": "Bottom right of the form",
+          "evidence": "judgement",
+          "basis": "The button's lower edge meets the footer's top border directly, so it reads as attached to the footer rather than as the end of the form.",
+          "impact": "cosmetic",
+          "guideline": null
+        },
+        {
+          "summary": "The same sidebar overflow appears here",
+          "where": "Left sidebar",
+          "evidence": "observed",
+          "basis": "'Alerts, Frame & Windows' wraps to three lines and its third line renders below the container, over the 'Widgets' item.",
+          "impact": "degrades-use",
+          "guideline": null
+        }
+      ],
+      "adPlacement": {
+        "verdict": "acceptable",
+        "reasoning": "One unit in the right rail beside the form, covering nothing. The slot around it is larger than the creative, leaving patterned space above and below, which is untidy but harmless."
+      }
+    },
+    {
+      "routePattern": "/",
+      "screenshotPath": "/data/projects/test3-ec94fb/screenshots/0000-root.png",
+      "impression": "A clean landing page: a training banner across the top and a row of five category cards. Nothing overlaps and no advertisement rendered in this capture.",
+      "observations": [
+        {
+          "summary": "The category cards reserve a large area above their icons that stays empty",
+          "where": "The five cards, upper portion of each",
+          "evidence": "observed",
+          "basis": "Each card has a patterned region roughly a third of its height above the icon, matching the placeholder pattern used elsewhere on the site for unfilled ad slots.",
+          "impact": "cosmetic",
+          "guideline": "Empty or unfilled ad slots should collapse rather than leaving large blank rectangles"
+        }
+      ],
+      "adPlacement": null
+    }
+  ],
+  "siteWidePatterns": [
+    "The left sidebar accordion is the site's most consistent defect. Menu labels of more than one word overflow their fixed-height containers on every page that shows the sidebar, and on some pages the overflow renders on top of the adjacent menu item. It is the site's own CSS, not an advertisement, and one fix would resolve it everywhere.",
+    "Pages that render a bottom banner advertisement have that banner overlapping the left navigation. Pages without one (/login, /automation-practice-form) place their ads correctly in the right rail. The defect is in the banner slot's positioning, not in the ad strategy.",
+    "Ad slots keep their reserved height when unfilled, leaving patterned rectangles across the right rail and inside the landing page cards. Reserving the space is correct — it is what prevents content jumping — but the container should collapse when no creative returns.",
+    "The right rail uses the same card styling as the site's own content, so the boundary between advertising and site is not visually obvious."
+  ],
+  "advisory": "Advisory only. Nothing in this report is a test result and none of it fails a build. Mechanically verifiable layout defects are asserted by the health battery instead."
+}

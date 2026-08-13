@@ -60,6 +60,36 @@ exposing it.
 
 ---
 
+## What the screenshots show
+
+Reading the run-3 screenshots answers a question the DOM cannot: **yes, the ads
+cover content.**
+
+On `/webtables` and `/text-box` the bottom banner lies across the left
+navigation and slices through the `Links`, `Broken - Images`, `Upload and
+Download` and `Dynamic Properties` items — anchors a user cannot click while it
+is displayed. On `/text-box` the same banner is also drawn over the bottom-left
+corner of the right-rail ad, so two advertisements overlap each other.
+
+Pages without a bottom banner (`/login`, `/automation-practice-form`) place
+their ads correctly in the right rail, covering nothing. **The defect is the
+banner slot's positioning, not the ad strategy.**
+
+Two things the ads are *not* responsible for, and which are the site's own CSS:
+
+- **The sidebar accordion overflows on every page.** Multi-word menu labels
+  exceed their fixed-height containers; on `/login`, "Book Store Application"
+  renders on top of the "Login" row and "Alerts, Frame & Windows" on top of
+  "Widgets". One fix would resolve it site-wide.
+- **Unfilled ad slots keep their reserved height**, leaving patterned
+  rectangles down the right rail and inside the landing-page cards. Reserving
+  the space is right — it is what stops content jumping — but the container
+  should collapse when no creative returns.
+
+The full write-up, in the schema the `vision` stage emits, is
+[`examples/demoqa-visual.json`](examples/demoqa-visual.json). The standard it is
+judged against is [`ad-placement.md`](ad-placement.md).
+
 ## Scorecard
 
 The AI-Playground benchmark counted "how many of the 24 documented challenges
@@ -75,6 +105,8 @@ This one is harder to game.
 | 3 | Exactly 2 endpoints reach the API generator | **verified** against the run-3 inventory |
 | 4 | `/register` + `/login` detected as a bootstrappable pair | **verified** |
 | 5 | Generated code compiles under `strict` + `noUncheckedIndexedAccess` + `noUnusedLocals` | **verified** in `scripts/verify-health-battery.mjs` |
+| 5a | The bottom banner covering the sidebar is caught as `content covered by a third-party frame` on `/webtables` and `/text-box` | detection **verified** against a seeded fixture; needs a live run to confirm on demoqa |
+| 5b | Ads in the right rail on `/login` produce **no** occlusion finding | expected pass — the check keys on hit-testing, and nothing is over those links |
 | 6 | No test fills a field from a fixture key that does not match it | prompt rule added; not yet enforced in the validator |
 | 7 | No test asserts a success path requiring credentials nobody supplied | prompt rule added; not yet enforced |
 
@@ -111,6 +143,10 @@ is a practice target; its usability is not under test.
    string is dropped during normalisation, so eight book pages are never covered.
 4. **`healEnabled` has still never executed** — it is not wired into the test
    stage.
-5. **`/None`** appears in the crawl, reached from `/swagger`. Almost certainly a
+5. **The vision stage has never run against a real model.** Its plumbing is
+   verified against a stub that checks the images genuinely arrive, and
+   `examples/demoqa-visual.json` is a hand-produced example of the output, but
+   no provider has actually reviewed these screenshots yet.
+6. **`/None`** appears in the crawl, reached from `/swagger`. Almost certainly a
    Swagger UI artefact rather than a demoqa defect, but it is the sort of thing
    the leaked-placeholder check exists to catch and it is worth confirming.
