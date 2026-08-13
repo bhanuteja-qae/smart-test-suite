@@ -235,6 +235,12 @@ export interface FormSummary {
 }
 
 export interface PageDetail extends PageSummary {
+  /** Full prose per heading, not the clipped form carried by PageSummary. */
+  sections: Array<{ heading: string; text: string }>;
+  /** localStorage keys present after load, with value shapes. */
+  storageKeys: string[];
+  /** ARIA tree lines carrying assertable state (pressed, checked, expanded…). */
+  ariaState: string[];
   forms: FormSummary[];
   interactive: SelectorSummary[];
   consoleErrors: string[];
@@ -246,12 +252,36 @@ export interface PageDetail extends PageSummary {
  * to use. Selectors are sorted best-first and capped so one page cannot dominate
  * the prompt.
  */
+/**
+ * Lines of the ARIA tree that carry assertable state.
+ *
+ * The full snapshot is large and largely duplicates the section prose, so the
+ * planner never sees it. What it does need is which controls have a toggleable
+ * accessibility state — that is what makes `toHaveAttribute('aria-pressed', …)`
+ * a meaningful assertion rather than a guess.
+ */
+function ariaStateLines(snapshot: string | null, limit = 20): string[] {
+  if (snapshot === null) return [];
+  const out: string[] = [];
+  for (const line of snapshot.split('\n')) {
+    if (out.length >= limit) break;
+    // `level` is deliberately excluded: a heading level is structure, not a state
+    // that toggles, and including it buried the real signal in heading noise.
+    if (/\[(pressed|checked|expanded|selected|disabled)\b[^\]]*\]/.test(line)) {
+      out.push(clip(line.trim(), 120));
+    }
+  }
+  return out;
+}
+
 export function summarisePageDetail(page: PageNode): PageDetail {
   return {
     ...summarisePage(page),
     // Full prose here, not the clipped form: this is what the planner reads when
     // deciding what a section is for.
     sections: page.sections.map((s) => ({ heading: clip(s.heading, 160), text: clip(s.text, 400) })),
+    storageKeys: (page.state?.localStorageKeys ?? []).slice(0, 15).map((k) => `${k.key} (${k.type})`),
+    ariaState: ariaStateLines(page.state?.ariaSnapshot ?? null),
     forms: page.forms.map(summariseForm),
     interactive: bestSelectors(page.interactive, MAX_INTERACTIVE),
     consoleErrors: page.consoleErrors.slice(0, 10).map((e) => clip(e, 200)),

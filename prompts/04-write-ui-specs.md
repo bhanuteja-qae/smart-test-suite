@@ -109,6 +109,17 @@ test('<test case title>', async ({ page, allowWrites }) => {
 - For a link or button that opens a **new tab**, `page.waitForEvent('popup')` *is* correct — popups do not block. Await the popup promise alongside the click, then assert on the returned page.
 - If a page's risk notes say dialogs are unhandled or dangerous here, prefer a test that does not trigger one at all.
 
+**State the UI cannot show you**
+
+The page detail may include `storageKeys` (localStorage present after load) and `ariaState` (accessibility-tree lines carrying assertable state). Prefer these over appearance when the test case is about state — a rendered header can lie about being logged in, and a button can look pressed while `aria-pressed` never updated.
+
+```ts
+await expect(page.getByRole('button', { name: 'Subscribe' })).toHaveAttribute('aria-pressed', 'true');
+expect(await page.evaluate(() => localStorage.getItem('session'))).not.toBeNull();
+```
+
+Only assert on a storage key or ARIA attribute that appears in the supplied detail — the same rule as selectors. Never invent a key name.
+
 **Waiting and assertions**
 
 - **No `waitForTimeout`, no `setTimeout`, no `sleep`, no arbitrary delays, ever.** Playwright's web-first assertions retry for you.

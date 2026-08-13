@@ -6,6 +6,7 @@ import type { AuthConfig, CrawlPolicy, PageNode, SiteInventory } from '../types/
 import { ApiCapture } from '../api/capture.js';
 import { probeOpenApi } from '../api/openapi.js';
 import { extractPage } from '../inventory/extract.js';
+import { capturePageState } from '../inventory/state.js';
 import { canonicaliseUrl, normaliseRoute } from '../inventory/routes.js';
 import { fetchRobots } from './robots.js';
 import { createThrottle, sleep } from './throttle.js';
@@ -316,6 +317,7 @@ async function visitPage(
     if (extracted === null) return null;
 
     const vitals = await readVitals(page);
+    const state = await capturePageState(page, context);
     const spaRoutes = policy.discoverSpaRoutes ? await readSpaRoutes(page) : [];
 
     let screenshotPath: string | null = null;
@@ -342,6 +344,7 @@ async function visitPage(
       discoveredVia: item.discoveredVia,
       headings: extracted.headings,
       sections: extracted.sections,
+      state,
       landmarks: extracted.landmarks,
       forms: extracted.forms,
       interactive: extracted.interactive,

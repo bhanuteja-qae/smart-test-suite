@@ -59,6 +59,42 @@ export const PageSection = z.object({
 });
 export type PageSection = z.infer<typeof PageSection>;
 
+/**
+ * State the DOM does not show you.
+ *
+ * "Assert localStorage directly — the UI can lie" is the whole point: a page can
+ * render a logged-in header while the session is gone, or show a pressed button
+ * whose `aria-pressed` never updated. None of that is visible to a selector.
+ *
+ * Values are never stored — only key names, types and lengths — matching the
+ * shape-only discipline already applied to API bodies.
+ */
+export const StorageKey = z.object({
+  key: z.string(),
+  /** `typeof` the stored value once parsed: string, number, object, array. */
+  type: z.string(),
+  length: z.number().int().min(0),
+});
+
+export const PageState = z.object({
+  localStorageKeys: z.array(StorageKey).default([]),
+  sessionStorageKeys: z.array(StorageKey).default([]),
+  /** Names and flags only; cookie values are never recorded. */
+  cookies: z
+    .array(
+      z.object({
+        name: z.string(),
+        httpOnly: z.boolean(),
+        secure: z.boolean(),
+        sameSite: z.string(),
+      }),
+    )
+    .default([]),
+  /** Playwright's structured accessibility tree as YAML — roles, names, states. */
+  ariaSnapshot: z.string().nullable().default(null),
+});
+export type PageState = z.infer<typeof PageState>;
+
 export const PageNode = z.object({
   url: z.string().url(),
   /** Path with numeric/uuid segments replaced by :id, for grouping. */
@@ -71,6 +107,8 @@ export const PageNode = z.object({
   headings: z.array(z.object({ level: z.number().int().min(1).max(6), text: z.string() })),
   /** Headings with the prose beneath them — what the page says it does. */
   sections: z.array(PageSection).default([]),
+  /** Storage, cookies and the accessibility tree, captured after load. */
+  state: PageState.nullable().default(null),
   landmarks: z.array(z.string()).default([]),
   forms: z.array(FormModel).default([]),
   /**
