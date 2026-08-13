@@ -141,6 +141,12 @@ export interface InventorySummary {
   };
   pages: PageSummary[];
   endpoints: EndpointSummary[];
+  /**
+   * Navigation edges. `observed` edges were walked by the sweep; the rest were
+   * inferred from hrefs. A multi-step journey planned along observed edges is
+   * grounded; one planned along inferred edges is a hypothesis.
+   */
+  transitions: Array<{ from: string; to: string; via: string; observed: boolean }>;
 }
 
 /**
@@ -170,6 +176,11 @@ export function summariseInventory(inv: SiteInventory): InventorySummary {
     },
     pages: inv.pages.map(summarisePage),
     endpoints: inv.endpoints.map(summariseEndpoint),
+    // Observed edges first: they are the ones worth planning a journey along.
+    transitions: [...inv.transitions]
+      .sort((a, b) => Number(b.observed) - Number(a.observed))
+      .slice(0, 60)
+      .map((t) => ({ from: t.from, to: t.to, via: clip(t.viaControl, 80), observed: t.observed })),
   };
 }
 

@@ -92,6 +92,9 @@ export async function planTests(
       allowWrites: opts.allowWrites,
       siteProfile: profile,
       pages: chunk.map(detailFor),
+      transitions: inv.transitions
+        .filter((t) => chunk.some((page) => page.routePattern === t.from))
+        .slice(0, 40),
     });
 
     const partial = await llm.completeJson([{ role: 'user', content: prompt }], TestPlan);

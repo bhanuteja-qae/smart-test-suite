@@ -188,6 +188,23 @@ export const ApiEndpoint = z.object({
 });
 export type ApiEndpoint = z.infer<typeof ApiEndpoint>;
 
+/**
+ * An edge in the site's navigation graph.
+ *
+ * `observed: true` means the crawler clicked the control and watched it happen.
+ * `observed: false` means the edge was inferred from an anchor's href and never
+ * walked. The distinction is the whole value: a planner that treats both alike
+ * is guessing again, just with more structure.
+ */
+export const Transition = z.object({
+  from: z.string(),
+  to: z.string(),
+  /** Candidate expression that causes the move. */
+  viaControl: z.string(),
+  observed: z.boolean(),
+});
+export type Transition = z.infer<typeof Transition>;
+
 export const SiteInventory = z.object({
   projectId: z.string(),
   seedUrl: z.string().url(),
@@ -199,6 +216,8 @@ export const SiteInventory = z.object({
   robotsTxtFound: z.boolean().default(false),
   sitemapUrls: z.array(z.string()).default([]),
   openApiSpecUrl: z.string().nullable().default(null),
+  /** Navigation edges — walked during the sweep, or inferred from links. */
+  transitions: z.array(Transition).default([]),
   stats: z.object({
     pagesVisited: z.number().int(),
     pagesSkipped: z.number().int(),

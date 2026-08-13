@@ -232,6 +232,7 @@ export async function crawl(opts: CrawlOptions): Promise<SiteInventory> {
     robotsTxtFound: robots.found,
     sitemapUrls,
     openApiSpecUrl,
+    transitions: buildTransitions(pages, onLog),
     stats: {
       pagesVisited: pages.length,
       pagesSkipped,
@@ -715,4 +716,60 @@ function mergeEndpoints(
 function describeError(error: unknown): string {
   if (error instanceof Error) return error.message.split('\n')[0] ?? error.message;
   return String(error);
+}
+
+/**
+ * Navigation edges between the pages that were actually crawled.
+ *
+ * Two sources, kept distinguishable. Sweep outcomes give edges that were
+ * *walked* — a control was clicked and the browser went somewhere. Anchor hrefs
+ * give edges that merely *exist*. A planner that treats those alike is guessing
+ * with extra steps, so `observed` is on every edge and the prompt is told to
+ * trust it.
+ *
+ * Only edges between crawled pages are kept: a journey through a page nobody
+ * inventoried cannot be planned against.
+ */
+function buildTransitions(pages: readonly PageNode[], onLog: LogFn): SiteInventory['transitions'] {
+  const routeOf = new Map<string, string>();
+  for (const page of pages) {
+    routeOf.set(canonicaliseUrl(page.url), page.routePattern);
+  }
+
+  const seen = new Set<string>();
+  const transitions: SiteInventory['transitions'] = [];
+
+  const add = (from: string, to: string, viaControl: string, observed: boolean): void => {
+    if (from === to) return;
+    const key = `${from}->${to}::${viaControl}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    transitions.push({ from, to, viaControl, observed });
+  };
+
+  for (const page of pages) {
+    for (const outcome of page.interactions) {
+      if (!outcome.urlChanged || outcome.urlAfter === null) continue;
+      const to = routeOf.get(canonicaliseUrl(outcome.urlAfter));
+      if (to === undefined) continue;
+      add(page.routePattern, to, outcome.control, true);
+    }
+    for (const link of page.outboundLinks) {
+      const to = routeOf.get(canonicaliseUrl(link));
+      if (to === undefined) continue;
+      // An inferred edge adds nothing where the sweep already walked the same
+      // hop — it would only dilute the observed evidence with a weaker copy.
+      if (transitions.some((t) => t.observed && t.from === page.routePattern && t.to === to)) continue;
+      add(page.routePattern, to, `link to ${to}`, false);
+    }
+  }
+
+  const walked = transitions.filter((t) => t.observed).length;
+  if (transitions.length > 0) {
+    onLog(
+      'info',
+      `transitions: ${transitions.length} edge(s) — ${walked} walked during the sweep, ${transitions.length - walked} inferred from links`,
+    );
+  }
+  return transitions;
 }

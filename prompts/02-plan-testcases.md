@@ -25,6 +25,12 @@ Pages in this batch:
 {{pages}}
 ```
 
+Navigation edges observed or inferred during the crawl:
+
+```json
+{{transitions}}
+```
+
 # Output schema
 
 Return a single JSON object with exactly this shape:
@@ -58,6 +64,7 @@ Return a single JSON object with exactly this shape:
 
 - **Read `sections` first, and plan against what the page says it does.** Each entry pairs a heading with the prose beneath it. That prose is the page's own description of its purpose and, very often, of the exact hazard it presents — "the classes change on every reload", "content appears eventually, sometimes slowly", "unhandled dialogs block execution". When a section states a behaviour, plan a test that verifies *that behaviour*, not merely that the section rendered. A page that documents ten distinct challenges deserves tests aimed at those challenges, not one test asserting its title.
 - **`observed` is fact; everything else is inference.** When a page carries an `observed` list, it records what actually happened when the crawler operated a control — where it navigated, what appeared, whether a native dialog opened, what request it fired, how long it took to settle. Plan assertions that match those observations. If a control was observed to navigate away, do not plan a test asserting the page stays put. If nothing was observed for a behaviour, say so in `outOfScope` rather than guessing at it.
+- **Plan multi-step journeys only along edges in `transitions`.** Each edge records that clicking a particular control on one route leads to another. An edge with `observed: true` was actually walked by the crawler and is safe to build a journey on; `observed: false` was inferred from an anchor and may not behave as its href suggests. A journey case should name each control it clicks in `steps`, in order, and every hop must correspond to an edge. Never invent a path between two pages because it seems likely.
 - **Prefer a test that could fail for an interesting reason.** If the only thing a planned case would catch is the whole page 404ing, you have planned a duplicate of the smoke test. Ask what specifically could break here that would not break everything else.
 - **Only plan tests for pages present in the inventory.** Every `targetPage` MUST be a `routePattern` that appears verbatim in the supplied page detail. If a journey in the profile passes through a page that is not in this batch, do not plan it — record it in `outOfScope` instead.
 - **Set `mutating: true` for anything that submits a form or issues a non-GET request.** This includes `form-submit` cases, any `api` case whose method is not GET, and any navigation case whose steps click a control that posts. Read-only checks are `mutating: false`. When in doubt, mark it `true`.
