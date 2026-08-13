@@ -105,7 +105,9 @@ LLM_API_KEY=
 LLM_MODEL=gemini-3.5-flash-lite     # default for any stage without an override
 LLM_MODEL_PLAN=gemini-3.1-pro       # LLM_MODEL_<STAGE>, stage upper-cased
 LLM_MODEL_GENERATE=gemini-3.6-flash
-LLM_CONTEXT_BUDGET=100000
+LLM_CONTEXT_BUDGET=600000            # defaults live in types/config.ts, not here
+LLM_MAX_OUTPUT_TOKENS=32000          # covers thinking tokens on reasoning models
+LLM_TEMPERATURE=0.2
 DATA_DIR=/data
 PORT=3000
 CLI_ENTRY=/app/packages/cli/dist/index.js
@@ -165,6 +167,55 @@ in the environment it was developed in. Treat the Dockerfile as unproven.
 5. **Deferred by scope decision, not oversight:** OWASP/security checks,
    accessibility (axe-core), visual regression. `core` has a `checks/` seam.
 6. `heal/` (LLM selector repair) is implemented but has never run.
+7. **Derived-oracle checks are still model-written.** Round-trip, double-submit
+   and pagination invariants are structural enough to render deterministically
+   the way `generator/health.ts` does. Until they are, they carry the model's
+   error rate. See `docs/finding-bugs.md` Tier 2.
+8. **The interaction sweep is off by default and has never run on demoqa.**
+   Every remaining wrong-assertion class traces to predicting post-interaction
+   state instead of observing it. This is the switch that fixes it.
+
+## Finding bugs: the four tiers
+
+`docs/finding-bugs.md` is the method this tool implements; read it before
+changing anything in `planner/` or `generator/`. The short version:
+
+- **Implicit** — wrong with no spec at all (exceptions, failed requests, mixed
+  content, leaked `{{placeholders}}`, duplicate ids). Rendered deterministically
+  by `generator/health.ts` on **every** crawled page, no LLM involved.
+- **Derived** — wrong because two observations must relate and don't (round-trip,
+  back button, double submit, sorting is a permutation). Needs no spec either.
+  This is where the valuable model-written tests live.
+- **Declared** — only wrong given a fact a human supplied. Marked as such; the
+  planner warns when over half a plan rests on assumed rules.
+- **Judgement** — an opinion about intent. `TestCase.oracleTier: 'judgement'`
+  is routed to `outOfScope` and never generated.
+
+Every `TestCase` must name its `oracle` — the single observable that would prove
+it failed. This exists because every confidently-wrong assertion this tool has
+shipped had the same shape: the model knew what it *thought* should happen, had
+never seen it happen, and asserted it anyway.
+
+**Only assert on same-origin failures.** 47 of demoqa's 49 pages carry console
+errors or failed requests and every one comes from a Google ad frame. A battery
+that fails on those is an alarm nobody reads.
+
+## Verification you can run
+
+```bash
+pnpm build && node scripts/verify-health-battery.mjs
+```
+
+Serves two fixture pages, renders the battery, type-checks the result under the
+strict config, then runs it in a real browser. Asserts both halves: the clean
+page must produce **zero** findings, and the dirty page must trip all seven
+seeded oracles. Adding a check to `health.ts` means adding a specimen to
+`fixtures/oracle-selftest/dirty.html` — a check nobody has seen fire is a check
+nobody should rely on.
+
+Note Playwright's loader transpiles without type-checking, which is why the
+compile step is separate: generated code can run happily and still be
+uncompilable in the editor where someone actually meets it.
 
 ## Gotchas that already cost time
 
@@ -181,5 +232,8 @@ in the environment it was developed in. Treat the Dockerfile as unproven.
   dir. The CLI reads the file, not the DB. Both create and patch must write it.
 - A crawl that captures zero pages **throws** rather than writing an empty
   inventory. Silent success here previously made failed runs look passed.
+- `spawnSync` blocks Node's event loop. Any script that serves fixtures *and*
+  spawns a browser against them must use async `spawn`, or it deadlocks —
+  the browser waits for a response the server cannot send until the browser exits.
 - On Windows: run git natively, not through a mounted-folder bridge (`.git/index.lock`
   fails). `gh auth login` fails under Git Bash/MinTTY — use PowerShell or `winpty`.
