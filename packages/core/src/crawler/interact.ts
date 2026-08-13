@@ -35,6 +35,25 @@ export interface SweepOptions {
   onLog: LogFn;
 }
 
+/**
+ * Reason this control is dangerous *by name*, or null.
+ *
+ * Split out from {@link unsafeReason} because it is the half that generalises.
+ * "Never click Delete" holds wherever a control is clicked and whatever the
+ * caller wants from it; "only click things with a button role" is a policy the
+ * sweep chose, and a stricter one than a layout probe needs — most accordions
+ * on the web are plain divs with click handlers and no role at all.
+ *
+ * Keeping the two apart lets a caller take the safety without the policy,
+ * rather than copying the dangerous-words list and letting it drift.
+ */
+export function dangerousByName(expression: string): string | null {
+  // Submitting is the business of the allowWrites gate, not of a passive probe.
+  if (/submit/i.test(expression)) return 'looks like a submit control';
+  if (DESTRUCTIVE.test(expression)) return 'destructive-sounding control';
+  return null;
+}
+
 /** Reason this control must not be operated, or null if it is safe. */
 export function unsafeReason(
   candidate: SelectorCandidate,
@@ -42,11 +61,8 @@ export function unsafeReason(
 ): string | null {
   const expression = candidate.expression;
 
-  // Submitting is the business of the allowWrites gate, not of a passive sweep.
-  if (/getByRole\('button'/.test(expression) && /submit/i.test(expression)) {
-    return 'looks like a submit button';
-  }
-  if (DESTRUCTIVE.test(expression)) return 'destructive-sounding control';
+  const dangerous = dangerousByName(expression);
+  if (dangerous !== null) return dangerous;
   if (isExcluded(expression)) return 'matches an exclude pattern';
   // A frame-scoped control needs its own page context to diff against; the sweep
   // works on the main document only.

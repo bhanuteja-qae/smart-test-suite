@@ -29,7 +29,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '..');
 const fixtures = path.join(repo, 'fixtures', 'oracle-selftest');
 
-const { renderHealthBlock, renderHealthSupport, HEALTH_IMPORT } = await import(
+const { renderHealthBlock, renderHealthSupport, HEALTH_IMPORT, disclosureControls } = await import(
   path.join(repo, 'packages', 'core', 'dist', 'generator', 'health.js')
 );
 
@@ -64,6 +64,9 @@ const EXPANDING_CLEAN_WHEN_SHUT = '— markup and layout';
 const EXPANDING_BROKEN_WHEN_OPEN = 'text rendered behind other text';
 
 const MIME = { '.html': 'text/html', '.png': 'image/png' };
+
+/** Set by the pre-flight safety checks, folded into the run's exit status. */
+let failedEarly = false;
 
 /**
  * Serve the fixture directory, 404ing anything absent — the dirty page needs that.
@@ -134,13 +137,53 @@ function testCase(id, title) {
 }
 
 // The ad server first: the page server needs its origin to rewrite the fixture.
+/* ------------------------------------------------------------- safety first */
+/*
+ * The expanded-layout pass clicks things on a live site, and it is not behind
+ * the allowWrites gate — it is nominally a read-only measurement. So what it is
+ * willing to click is a safety property, not a quality one, and it gets checked
+ * before anything else. This regressed once already: a first attempt selected
+ * any single-match non-link control by name, which on demoqa picked "Submit".
+ */
+{
+  const control = (expression) => ({ strategy: 'text', expression, priority: 5, matchCount: 1, frame: null });
+  const asPage = (expressions) => ({ interactions: [], interactive: expressions.map(control) });
+
+  const mustRefuse = [
+    "getByRole('button', { name: 'Submit' })",
+    "getByRole('button', { name: 'Delete' })",
+    "getByText('Log out')",
+    "getByRole('button', { name: 'Place order' })",
+    "getByRole('link', { name: 'Elements' })",
+  ];
+  const mustAllow = ["getByText('Book Store Application')", "getByRole('button', { name: 'Add' })"];
+
+  const chosen = disclosureControls(asPage([...mustRefuse, ...mustAllow]));
+  const leaked = mustRefuse.filter((expression) =>
+    chosen.some((name) => expression.includes(`'${name}'`)),
+  );
+  if (leaked.length === 0) {
+    console.log(`ok  the expanded pass refuses to click submit, destructive and navigating controls`);
+  } else {
+    failedEarly = true;
+    console.error(`UNSAFE — the expanded pass would click: ${leaked.join(', ')}`);
+  }
+  const missed = mustAllow.filter((expression) => !chosen.some((name) => expression.includes(`'${name}'`)));
+  if (missed.length === 0) {
+    console.log('ok  it still selects plain-div accordion headers, which most of the web uses');
+  } else {
+    failedEarly = true;
+    console.error(`TOO STRICT — the expanded pass would skip: ${missed.join(', ')}`);
+  }
+}
+
 const { server: adServer, port: adPort } = await serve();
 const adOrigin = `http://127.0.0.1:${adPort}`;
 const { server, port } = await serve();
 const origin = `http://127.0.0.1:${port}`;
 const workdir = mkdtempSync(path.join(tmpdir(), 'sts-battery-'));
 
-let failed = false;
+let failed = failedEarly;
 try {
   mkdirSync(path.join(workdir, 'tests', 'support'), { recursive: true });
   // The support module is part of what is under test: if its plumbing is wrong,

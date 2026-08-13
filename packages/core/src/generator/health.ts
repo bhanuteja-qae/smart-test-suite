@@ -1,4 +1,4 @@
-import { unsafeReason } from '../crawler/interact.js';
+import { dangerousByName } from '../crawler/interact.js';
 import type { PageNode, TestCase } from '../types/index.js';
 
 /**
@@ -703,13 +703,17 @@ export function disclosureControls(page: PageNode, limit = 8): string[] {
 
   const names: string[] = [];
   for (const candidate of page.interactive) {
-    // The same safety rules the interaction sweep operates under. Without them
-    // this fallback would happily click "Submit" on a live site, in a test that
-    // is nominally about layout and is not behind the allowWrites gate — a
-    // read-only check quietly performing writes is exactly the class of mistake
-    // the sweep's guards exist to prevent, and it does not stop being one
-    // because the caller is measuring pixels.
-    if (unsafeReason(candidate, () => false) !== null) continue;
+    // The sweep's safety rules, minus its role policy. Without the safety half
+    // this would happily click "Submit" on a live site, in a test that is
+    // nominally about layout and sits outside the allowWrites gate — a
+    // read-only check quietly performing writes, which does not stop being a
+    // mistake because the caller is measuring pixels.
+    //
+    // The role half is deliberately not applied. The sweep only operates
+    // things carrying a button or menuitem role, which is right for it and
+    // wrong here: the accordions this probe exists to open are plain divs with
+    // click handlers on most of the web, demoqa's included.
+    if (dangerousByName(candidate.expression) !== null) continue;
     // Links navigate; buttons and headings toggle. Only the latter can reveal
     // a layout defect on the page we are standing on.
     if (/getByRole\('link'/.test(candidate.expression)) continue;
