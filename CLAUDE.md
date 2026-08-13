@@ -228,6 +228,22 @@ Note Playwright's loader transpiles without type-checking, which is why the
 compile step is separate: generated code can run happily and still be
 uncompilable in the editor where someone actually meets it.
 
+## Running it against demoqa
+
+`docs/demoqa-run-playbook.md` is the procedure: env vars, how to switch the
+interaction sweep on, what to watch at each stage and what each signal means.
+Afterwards:
+
+```bash
+node scripts/summarise-run.mjs --project <id>
+```
+
+reads the artifacts and scores the run against `docs/demoqa-benchmark.md` —
+first/third-party endpoint split, oracle tier mix, which oracles fired and how
+many only fired once menus were opened, and whether a failure is in a
+deterministic check or a model-written test. That distinction is the one that
+decides what to do about it.
+
 ## Layout, screenshots, and the line between them
 
 Two different things, deliberately kept apart:

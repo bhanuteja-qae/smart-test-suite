@@ -16,7 +16,8 @@
     "cli": "pnpm --filter=@sts/cli start",
     "verify:battery": "node scripts/verify-health-battery.mjs",
     "verify:vision": "node scripts/verify-vision-stage.mjs",
-    "verify": "pnpm verify:battery && pnpm verify:vision"
+    "verify": "pnpm verify:battery && pnpm verify:vision",
+    "summarise": "node scripts/summarise-run.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
