@@ -29,7 +29,7 @@ export {
   validateSpec,
 } from './specs.js';
 export type { GeneratedFile, GenerateSpecsOptions, SkippedCase } from './specs.js';
-export { mergeGenerated, parseGenerated } from './merge.js';
+export { mergeGenerated, parseGenerated, preserveBlocks } from './merge.js';
 export type { ParsedFile, Segment } from './merge.js';
 export { CONFIG_BLOCK_ID, renderPlaywrightConfig } from './config.js';
 export { renderConsoleBlock } from './console.js';

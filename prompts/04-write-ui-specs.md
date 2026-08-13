@@ -48,6 +48,17 @@ Deliberately excluded from the plan, with reasons — do not reintroduce these:
 {{outOfScope}}
 ```
 
+5. **Corrections a human already made on this page.** Each entry is code you (or a
+previous run) generated, followed by what an engineer replaced it with after seeing it
+run against the real site. **These are observations, not suggestions.** The `right`
+version reflects how the page actually behaves. Do not regenerate the `wrong` form, and
+do not "improve" on the `right` form — if it applies to the test you are writing now,
+follow it.
+
+```json
+{{corrections}}
+```
+
 # Output
 
 A TypeScript spec file body: imports, then the test, then nothing else. No prose, no fences.

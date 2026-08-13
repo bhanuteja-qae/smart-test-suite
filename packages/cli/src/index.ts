@@ -26,8 +26,17 @@ import {
   crawl,
   generateSpecs,
   generateTestData,
+  correctionsForRoute,
+  detectEdits,
+  expireStale,
+  hashPage,
+  loadCorrections,
   mergeGenerated,
+  parseGenerated,
   pageObjectFileName,
+  preserveBlocks,
+  routeGroup,
+  saveCorrections,
   planTests,
   renderFixtures,
   renderPageObject,
@@ -76,11 +85,24 @@ async function writeJson(file: string, value: unknown): Promise<void> {
 }
 
 /** Merge-aware write: hand edits outside @generated markers survive. */
-async function writeGenerated(dir: string, relativePath: string, incoming: string): Promise<void> {
+async function writeGenerated(
+  dir: string,
+  relativePath: string,
+  incoming: string,
+  protectedBlocks?: ReadonlySet<string>,
+): Promise<void> {
   const target = path.join(dir, relativePath);
   await mkdir(path.dirname(target), { recursive: true });
   const existing = existsSync(target) ? await readFile(target, 'utf8') : null;
-  await writeFile(target, mergeGenerated(existing, incoming), 'utf8');
+
+  // Blocks a human edited are theirs. Merge protects text outside markers; this
+  // protects the corrected assertions inside them.
+  const kept =
+    existing !== null && protectedBlocks !== undefined && protectedBlocks.size > 0
+      ? preserveBlocks(incoming, existing, protectedBlocks)
+      : incoming;
+
+  await writeFile(target, mergeGenerated(existing, kept), 'utf8');
   log('info', `wrote ${relativePath}`);
 }
 
@@ -209,6 +231,38 @@ async function stageGenerate(id: string): Promise<void> {
   const data = await readJson(path.join(dir, 'testdata.json'), TestDataSet, 'data');
   const profile = await readJson(path.join(dir, 'profile.json'), SiteProfile, 'profile');
 
+  // ---- memory: learn from anything a human changed since the last generation
+  const memory = await loadCorrections(dir, id);
+  const hashByRoute = new Map(inventory.pages.map((page) => [page.routePattern, hashPage(page)]));
+  const expired = expireStale(memory, hashByRoute);
+  if (expired > 0) {
+    log('warn', `memory: ${expired} correction(s) marked stale — their page changed since they were recorded`);
+  }
+
+  // Spec paths are derived the same way generateSpecs derives them, so we can
+  // inspect last run's files before overwriting them.
+  const routeByPath = new Map<string, string>();
+  for (const testCase of plan.cases) {
+    if (testCase.category === 'api') continue;
+    routeByPath.set(`tests/${routeGroup(testCase.targetPage)}.${testCase.category}.spec.ts`, testCase.targetPage);
+  }
+
+  const editedByPath = new Map<string, Set<string>>();
+  for (const [file, route] of routeByPath) {
+    const target = path.join(dir, file);
+    if (!existsSync(target)) continue;
+    const onDisk = await readFile(target, 'utf8');
+    const { editedBlockIds, recorded } = detectEdits(file, onDisk, memory, {
+      route,
+      pageHash: hashByRoute.get(route) ?? '',
+      caseIdFor: (blockId: string) => blockId,
+    });
+    if (editedBlockIds.size > 0) editedByPath.set(file, editedBlockIds);
+    for (const correction of recorded) {
+      log('info', `memory: learned a correction in ${file} (${correction.caseId}) — it will not be regenerated`);
+    }
+  }
+
   const specs = await generateSpecs(
     plan,
     inventory,
@@ -221,10 +275,27 @@ async function stageGenerate(id: string): Promise<void> {
       // excluded still ended up in a generated test.
       riskAreas: profile.riskAreas,
       outOfScope: plan.outOfScope,
+      correctionsFor: (route) =>
+        correctionsForRoute(memory, route).map((c) => ({ wrong: c.wrong, right: c.right, reason: c.reason })),
     },
     log,
   );
-  for (const file of specs) await writeGenerated(dir, file.relativePath, file.content);
+
+  for (const file of specs) {
+    await writeGenerated(dir, file.relativePath, file.content, editedByPath.get(file.relativePath));
+  }
+
+  // Record what we generated so the next run can tell our output from a human's.
+  // Preserved blocks record the *human* text: it is the new baseline, and storing
+  // ours would re-report the same correction on every run.
+  for (const file of specs) {
+    const finalText = await readFile(path.join(dir, file.relativePath), 'utf8');
+    for (const [blockId, lines] of parseGenerated(finalText).blocks) {
+      memory.lastGenerated[`${file.relativePath}#${blockId}`] = lines.join('\n');
+    }
+  }
+  await saveCorrections(dir, memory);
+  log('info', `memory: ${memory.corrections.filter((c) => c.status === 'active').length} active correction(s) on file`);
 
   await writeGenerated(dir, 'fixtures/testdata.ts', renderFixtures(data, project.allowWrites));
   await writeGenerated(dir, 'playwright.config.ts', renderPlaywrightConfig(project));

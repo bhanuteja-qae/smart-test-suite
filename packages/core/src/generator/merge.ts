@@ -214,3 +214,35 @@ function trimTrailingBlank(lines: readonly string[]): string[] {
 function normalise(line: string): string {
   return line.replace(/\s+/g, ' ').trim();
 }
+
+/**
+ * Replace chosen blocks in `incoming` with the versions already on disk.
+ *
+ * Marker-based merge protects text *outside* generated regions, but an assertion
+ * a human fixed *inside* one was silently overwritten on every regeneration — so
+ * the tool discarded exactly the edits that mattered most. Blocks listed here are
+ * treated as human-owned and carried through untouched.
+ */
+export function preserveBlocks(
+  incoming: string,
+  existing: string,
+  blockIds: ReadonlySet<string>,
+): string {
+  if (blockIds.size === 0) return incoming;
+
+  const existingFile = parseGenerated(existing);
+  const out: string[] = [];
+
+  for (const segment of parseGenerated(incoming).segments) {
+    if (segment.kind === 'block' && segment.id !== null && blockIds.has(segment.id)) {
+      const kept = existingFile.blocks.get(segment.id);
+      if (kept !== undefined) {
+        out.push(...kept);
+        continue;
+      }
+    }
+    out.push(...segment.lines);
+  }
+
+  return out.join('\n');
+}

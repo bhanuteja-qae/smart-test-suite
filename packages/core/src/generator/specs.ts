@@ -34,6 +34,11 @@ export interface GenerateSpecsOptions {
   riskAreas?: readonly string[];
   /** What the planner deliberately excluded, and why. */
   outOfScope?: readonly { item: string; reason: string }[];
+  /**
+   * Human corrections previously recorded for a route. Injected into the codegen
+   * prompt so a mistake a person already fixed is not made again.
+   */
+  correctionsFor?: (route: string) => ReadonlyArray<{ wrong: string; right: string; reason: string }>;
 }
 
 /** A case that failed validation twice and was left out. */
@@ -183,6 +188,9 @@ async function generateUiCase(
     // write a dialog-dependent test that deadlocked for exactly that reason.
     riskAreas: opts.riskAreas ?? [],
     outOfScope: opts.outOfScope ?? [],
+    // Edits a human already made on this route. Every review used to be thrown
+    // away; this is what makes the same wrong guess unrepeatable.
+    corrections: opts.correctionsFor?.(testCase.targetPage) ?? [],
   });
 
   const source = await completeAndValidate(prompt, candidates, `case ${testCase.id}`, llm, onLog);
