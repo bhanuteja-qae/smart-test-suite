@@ -11,6 +11,8 @@ export interface ExtractedPage {
   interactive: SelectorCandidate[];
   links: string[];
   techSignals: string[];
+  /** Custom elements that appear to use a closed shadow root — unreachable. */
+  closedShadowRoots: number;
 }
 
 /**
@@ -20,8 +22,74 @@ export interface ExtractedPage {
  * self-contained — every helper lives inside the function body and no
  * module-scope binding may be referenced from it.
  */
+/** Frames beyond this are almost always ads or trackers, not application UI. */
+const MAX_FRAMES = 5;
+
 export async function extractPage(page: Page): Promise<ExtractedPage> {
-  return page.evaluate(inPageExtract);
+  const main = await page.evaluate(inPageExtract);
+
+  // Child frames are separate documents: nothing inside one is reachable from
+  // `page`, so their controls were entirely absent from the inventory and
+  // therefore unreachable by codegen. Each candidate found here is re-emitted
+  // scoped to the frame that owns it.
+  const frames = page.frames().filter((frame) => frame !== page.mainFrame());
+  for (const frame of frames.slice(0, MAX_FRAMES)) {
+    const scope = await frameSelector(frame).catch(() => null);
+    if (scope === null) continue;
+
+    const sub = await frame.evaluate(inPageExtract).catch(() => null);
+    if (sub === null) continue;
+
+    for (const candidate of sub.interactive) {
+      main.interactive.push({ ...candidate, frame: scope });
+    }
+    for (const form of sub.forms) {
+      main.forms.push({
+        ...form,
+        id: `${scope}::${form.id}`,
+        fields: form.fields.map((field) => ({
+          ...field,
+          selectors: field.selectors.map((selector) => ({ ...selector, frame: scope })),
+        })),
+        submit: form.submit === null ? null : { ...form.submit, frame: scope },
+      });
+    }
+    main.sections.push(...sub.sections);
+    main.closedShadowRoots += sub.closedShadowRoots;
+  }
+
+  return main;
+}
+
+/**
+ * A `frameLocator` argument identifying this frame.
+ *
+ * Prefers name, then id, then the src path — anything stable enough that the
+ * generated test still finds the frame on a later run. Cross-origin frames are
+ * skipped: asserting on third-party content is almost always wrong, and their
+ * document is not ours to model.
+ */
+async function frameSelector(frame: import('playwright').Frame): Promise<string | null> {
+  const element = await frame.frameElement();
+  const [name, id, src] = await Promise.all([
+    element.getAttribute('name'),
+    element.getAttribute('id'),
+    element.getAttribute('src'),
+  ]);
+  await element.dispose();
+
+  if (id !== null && id.length > 0) return `frameLocator('#${id}')`;
+  if (name !== null && name.length > 0) return `frameLocator('iframe[name="${name}"]')`;
+  if (src !== null && src.length > 0) {
+    try {
+      // Same-origin only; a cross-origin frame is not ours to assert on.
+      if (new URL(src, frame.url()).origin !== new URL(frame.url()).origin) return null;
+    } catch {
+      return null;
+    }
+    return `frameLocator('iframe[src="${src}"]')`;
+  }
+  return null;
 }
 
 /* eslint-disable-next-line complexity -- single self-contained browser payload */
@@ -319,15 +387,68 @@ export function inPageExtract(): ExtractedPage {
     isControl: boolean;
   }
 
+  /**
+   * Query across shadow boundaries.
+   *
+   * `document.querySelectorAll` stops at the shadow root, so every element inside
+   * a web component was invisible to the inventory — and codegen may only use
+   * inventoried selectors, which made those components structurally unreachable.
+   *
+   * The emitted selector expressions need no special form: Playwright's
+   * getByRole/getByLabel pierce open shadow roots by themselves, so a candidate
+   * found in here is addressable from `page` exactly as written. Closed roots
+   * are genuinely inaccessible and are counted, not worked around.
+   */
+  let closedRoots = 0;
+
+  function shadowHosts(root: Document | ShadowRoot | Element): ShadowRoot[] {
+    const roots: ShadowRoot[] = [];
+    let hosts: NodeListOf<Element>;
+    try {
+      hosts = root.querySelectorAll('*');
+    } catch {
+      return roots;
+    }
+    for (const host of Array.from(hosts)) {
+      if (host.shadowRoot !== null) {
+        roots.push(host.shadowRoot);
+      } else if (host.tagName.includes('-') && host.children.length === 0 && clean(host.textContent).length === 0) {
+        // A custom element with no light children and no text is most likely a
+        // closed shadow root: reachable by neither this walk nor a locator.
+        closedRoots += 1;
+      }
+    }
+    return roots;
+  }
+
+  function deepQueryAll(selector: string): Element[] {
+    const out: Element[] = [];
+    const queue: Array<Document | ShadowRoot> = [document];
+    const seen = new Set<Document | ShadowRoot>();
+
+    while (queue.length > 0) {
+      const root = queue.shift();
+      if (root === undefined || seen.has(root)) continue;
+      seen.add(root);
+      try {
+        for (const el of Array.from(root.querySelectorAll(selector))) out.push(el);
+      } catch {
+        /* invalid selector for this root */
+      }
+      for (const nested of shadowHosts(root)) queue.push(nested);
+    }
+    return out;
+  }
+
   const index: IndexEntry[] = [];
   const indexed = new Map<Element, IndexEntry>();
 
   function buildIndex(): void {
-    const all = document.querySelectorAll('*');
+    const all = deepQueryAll('*');
     const limit = Math.min(all.length, MAX_INDEXED_ELEMENTS);
     for (let i = 0; i < limit; i += 1) {
-      const el = all.item(i);
-      if (el === null) continue;
+      const el = all[i];
+      if (el === undefined) continue;
       const tag = tagOf(el);
       if (tag === 'script' || tag === 'style' || tag === 'meta' || tag === 'link' || tag === 'head') continue;
       // Playwright locators ignore hidden elements, so the index must too.
@@ -502,10 +623,12 @@ export function inPageExtract(): ExtractedPage {
     const out: SelectorCandidate[] = [];
     const seen = new Set<string>();
 
-    function push(candidate: SelectorCandidate): void {
+    // `frame` is filled in by the caller in extractPage when this extraction ran
+    // inside a child frame; from the main document it is always null.
+    function push(candidate: Omit<SelectorCandidate, 'frame'>): void {
       if (seen.has(candidate.expression)) return;
       seen.add(candidate.expression);
-      out.push(candidate);
+      out.push({ ...candidate, frame: null });
     }
 
     if (entry.role !== null && entry.name.length > 0) {
@@ -741,7 +864,7 @@ export function inPageExtract(): ExtractedPage {
   function buildForms(): FormModel[] {
     const forms: FormModel[] = [];
     const claimed = new Set<Element>();
-    const formElements = Array.from(document.querySelectorAll('form')).slice(0, MAX_FORMS);
+    const formElements = deepQueryAll('form').slice(0, MAX_FORMS);
 
     formElements.forEach((form, formIndex) => {
       const controls = collectControls(form);
@@ -806,7 +929,7 @@ export function inPageExtract(): ExtractedPage {
 
   function buildHeadings(): Array<{ level: number; text: string }> {
     const headings: Array<{ level: number; text: string }> = [];
-    document.querySelectorAll('h1, h2, h3, h4, h5, h6, [role="heading"]').forEach((el) => {
+    deepQueryAll('h1, h2, h3, h4, h5, h6, [role="heading"]').forEach((el) => {
       if (headings.length >= MAX_HEADINGS) return;
       if (!isVisible(el)) return;
       const tag = tagOf(el);
@@ -848,7 +971,7 @@ export function inPageExtract(): ExtractedPage {
     const out: Array<{ heading: string; level: number; text: string; controls: string[] }> = [];
     let budget = MAX_TOTAL_CHARS;
 
-    const headingEls = Array.from(document.querySelectorAll('h1, h2, h3, h4, h5, h6, [role="heading"]'));
+    const headingEls = deepQueryAll('h1, h2, h3, h4, h5, h6, [role="heading"]');
 
     for (const el of headingEls) {
       if (out.length >= MAX_SECTIONS || budget <= 0) break;
@@ -952,7 +1075,7 @@ export function inPageExtract(): ExtractedPage {
   function buildLinks(): string[] {
     const out: string[] = [];
     const seen = new Set<string>();
-    document.querySelectorAll('a[href]').forEach((anchor) => {
+    deepQueryAll('a[href]').forEach((anchor) => {
       if (out.length >= MAX_LINKS) return;
       const raw = anchor.getAttribute('href') ?? '';
       if (raw.startsWith('#') || raw.startsWith('javascript:') || raw.startsWith('mailto:') || raw.startsWith('tel:')) {
@@ -1010,7 +1133,7 @@ export function inPageExtract(): ExtractedPage {
 
     const out: SelectorCandidate[] = [];
     const seen = new Set<string>();
-    document.querySelectorAll(selector).forEach((el) => {
+    deepQueryAll(selector).forEach((el) => {
       if (out.length >= MAX_INTERACTIVE) return;
       if (!isVisible(el)) return;
       const candidate = bestCandidate(el);
@@ -1077,5 +1200,6 @@ export function inPageExtract(): ExtractedPage {
     interactive: buildInteractive(),
     links: buildLinks(),
     techSignals: buildTechSignals(),
+    closedShadowRoots: closedRoots,
   };
 }

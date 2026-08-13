@@ -356,7 +356,10 @@ export function bestSelectors(candidates: readonly SelectorCandidate[], limit = 
 function summariseSelector(candidate: SelectorCandidate): SelectorSummary {
   return {
     strategy: candidate.strategy,
-    expression: candidate.expression,
+    // A candidate inside an iframe is only reachable through frame scoping, so
+    // the catalogue carries the full chain codegen must write.
+    expression:
+      candidate.frame === null ? candidate.expression : `${candidate.frame}.${candidate.expression}`,
     priority: candidate.priority,
     matchCount: candidate.matchCount,
   };
@@ -368,11 +371,17 @@ function summariseSelector(candidate: SelectorCandidate): SelectorSummary {
  */
 export function selectorCatalogue(page: PageNode): string[] {
   const seen = new Set<string>();
-  for (const candidate of page.interactive) seen.add(candidate.expression);
+  // Scoped form, not the bare expression: a candidate inside an iframe is not
+  // reachable from `page`, so the catalogue must carry the chain codegen writes.
+  // The validator strips the frameLocator prefix again when comparing.
+  const scoped = (candidate: SelectorCandidate): string =>
+    candidate.frame === null ? candidate.expression : `${candidate.frame}.${candidate.expression}`;
+
+  for (const candidate of page.interactive) seen.add(scoped(candidate));
   for (const form of page.forms) {
-    if (form.submit !== null) seen.add(form.submit.expression);
+    if (form.submit !== null) seen.add(scoped(form.submit));
     for (const field of form.fields) {
-      for (const candidate of field.selectors) seen.add(candidate.expression);
+      for (const candidate of field.selectors) seen.add(scoped(candidate));
     }
   }
   return [...seen];

@@ -12,6 +12,14 @@ export const SelectorCandidate = z.object({
   priority: z.number().int().min(1).max(6),
   /** How many elements it matched during the crawl. Codegen prefers 1. */
   matchCount: z.number().int().min(0),
+  /**
+   * The `frameLocator(...)` selector this candidate lives behind, if any.
+   *
+   * Elements inside an iframe are not reachable from `page` — they need frame
+   * scoping first. This is the one place a raw selector string is unavoidable,
+   * since `frameLocator` takes one by definition.
+   */
+  frame: z.string().nullable().default(null),
 });
 export type SelectorCandidate = z.infer<typeof SelectorCandidate>;
 

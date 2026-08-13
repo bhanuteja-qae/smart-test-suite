@@ -98,6 +98,8 @@ test('<test case title>', async ({ page, allowWrites }) => {
 - Selector priority is `getByRole` > `getByLabel` > `getByTestId` > `getByText`. Always take the highest-priority candidate that resolves the element you need.
 - **NEVER use a CSS or XPath selector.** No `page.locator('.btn')`, no `page.$`, no `locator('xpath=...')`, no attribute or class strings of any kind. If the only candidate for an element is a `css` strategy, do not use that element — write the test around it, or emit only the part of the test you can express, and explain nothing.
 - **Only use selectors present in the supplied candidate list. Never invent one.** Copy the `expression` verbatim and prefix it with `page.` (or chain it off a locator you already built from a candidate). If the element you want has no candidate, it does not exist for the purposes of this test.
+- **A candidate beginning `frameLocator(...)` lives inside an iframe.** Write it exactly as given — `await page.frameLocator('#login-frame').getByRole('textbox', { name: 'Username' }).fill(...)`. This is the single exception to the no-raw-selector rule, because `frameLocator` takes a selector by definition. Never construct a `frameLocator` argument yourself; only use one that appears verbatim in the candidate list.
+- Elements found inside an open Shadow DOM need no special handling — Playwright's role and label engines pierce shadow roots, so those candidates are written exactly like any other.
 - Prefer candidates with `matchCount: 1`. If you must use one that matches several elements, disambiguate with `.first()` or an accessible-name option that is already in the candidate expression — never by adding a CSS filter.
 
 **Native dialogs, popups and new tabs**

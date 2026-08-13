@@ -369,6 +369,12 @@ function matchingParen(code: string, open: number): number {
  * and `getByRole("button",{name:'Save'})` compare equal.
  */
 export function normaliseSelector(expression: string): string {
+  // A frame-scoped candidate reads `frameLocator('#f').getByRole(...)`, while
+  // extractSelectorCalls only ever yields the `getByRole(...)` part. Strip the
+  // scope so the two compare equal — the frame prefix is checked separately.
+  const scoped = /^frameLocator\((?:'[^']*'|"[^"]*")\)\./.exec(expression);
+  if (scoped !== null) expression = expression.slice(scoped[0].length);
+
   let out = '';
   let quote: string | null = null;
 
