@@ -189,6 +189,39 @@ export const ApiEndpoint = z.object({
 export type ApiEndpoint = z.infer<typeof ApiEndpoint>;
 
 /**
+ * A login or registration form the crawl found.
+ *
+ * Most of an application lives behind a login, so a tool that can only test the
+ * logged-out shell tests almost nothing. The planner used to route "needs
+ * credentials" straight to `outOfScope`; when the site offers registration, that
+ * precondition is *satisfiable* rather than blocking — create an account, then
+ * use it.
+ *
+ * Classification is deterministic — a password field plus the wording of the
+ * form's own submit control — because a guess here creates real accounts on
+ * someone else's system.
+ */
+export const AuthFlow = z.object({
+  kind: z.enum(['login', 'registration']),
+  /** Route the form lives on. */
+  routePattern: z.string(),
+  url: z.string(),
+  formId: z.string(),
+  /** Field names by role, so the setup script knows what to fill. */
+  fields: z.object({
+    username: z.string().nullable().default(null),
+    email: z.string().nullable().default(null),
+    password: z.string().nullable().default(null),
+    confirmPassword: z.string().nullable().default(null),
+  }),
+  /** Selector expression for the control that submits it. */
+  submit: z.string().nullable().default(null),
+  /** Why it was classified this way — kept so a wrong call is auditable. */
+  evidence: z.string(),
+});
+export type AuthFlow = z.infer<typeof AuthFlow>;
+
+/**
  * An edge in the site's navigation graph.
  *
  * `observed: true` means the crawler clicked the control and watched it happen.
@@ -218,6 +251,8 @@ export const SiteInventory = z.object({
   openApiSpecUrl: z.string().nullable().default(null),
   /** Navigation edges — walked during the sweep, or inferred from links. */
   transitions: z.array(Transition).default([]),
+  /** Login and registration forms, for satisfying auth preconditions. */
+  authFlows: z.array(AuthFlow).default([]),
   stats: z.object({
     pagesVisited: z.number().int(),
     pagesSkipped: z.number().int(),

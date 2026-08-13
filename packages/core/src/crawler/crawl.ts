@@ -7,6 +7,7 @@ import { ApiCapture } from '../api/capture.js';
 import { probeOpenApi } from '../api/openapi.js';
 import { extractPage } from '../inventory/extract.js';
 import { capturePageState } from '../inventory/state.js';
+import { detectAuthFlows } from '../inventory/auth.js';
 import { sweepInteractions } from './interact.js';
 import { canonicaliseUrl, normaliseRoute } from '../inventory/routes.js';
 import { fetchRobots } from './robots.js';
@@ -233,6 +234,7 @@ export async function crawl(opts: CrawlOptions): Promise<SiteInventory> {
     sitemapUrls,
     openApiSpecUrl,
     transitions: buildTransitions(pages, onLog),
+    authFlows: reportAuthFlows(pages, onLog),
     stats: {
       pagesVisited: pages.length,
       pagesSkipped,
@@ -772,4 +774,19 @@ function buildTransitions(pages: readonly PageNode[], onLog: LogFn): SiteInvento
     );
   }
   return transitions;
+}
+
+/**
+ * Auth forms found during the crawl, logged so the operator sees what the tool
+ * believes about a decision that can create real accounts.
+ */
+function reportAuthFlows(pages: readonly PageNode[], onLog: LogFn): SiteInventory['authFlows'] {
+  const flows = detectAuthFlows(pages);
+  for (const flow of flows) {
+    onLog('info', `auth: ${flow.kind} form on ${flow.routePattern} — ${flow.evidence}`);
+  }
+  if (flows.length === 0) {
+    onLog('debug', 'auth: no login or registration form identified');
+  }
+  return flows;
 }
