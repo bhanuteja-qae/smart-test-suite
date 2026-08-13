@@ -56,6 +56,8 @@ Return a single JSON object with exactly this shape:
 
 # Hard rules
 
+- **Read `sections` first, and plan against what the page says it does.** Each entry pairs a heading with the prose beneath it. That prose is the page's own description of its purpose and, very often, of the exact hazard it presents — "the classes change on every reload", "content appears eventually, sometimes slowly", "unhandled dialogs block execution". When a section states a behaviour, plan a test that verifies *that behaviour*, not merely that the section rendered. A page that documents ten distinct challenges deserves tests aimed at those challenges, not one test asserting its title.
+- **Prefer a test that could fail for an interesting reason.** If the only thing a planned case would catch is the whole page 404ing, you have planned a duplicate of the smoke test. Ask what specifically could break here that would not break everything else.
 - **Only plan tests for pages present in the inventory.** Every `targetPage` MUST be a `routePattern` that appears verbatim in the supplied page detail. If a journey in the profile passes through a page that is not in this batch, do not plan it — record it in `outOfScope` instead.
 - **Set `mutating: true` for anything that submits a form or issues a non-GET request.** This includes `form-submit` cases, any `api` case whose method is not GET, and any navigation case whose steps click a control that posts. Read-only checks are `mutating: false`. When in doubt, mark it `true`.
 - If `allowWrites` is false, you may still plan mutating cases, but keep them few and clearly justified — they will be skipped at run time.

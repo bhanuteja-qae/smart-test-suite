@@ -41,6 +41,24 @@ export const FormModel = z.object({
 });
 export type FormModel = z.infer<typeof FormModel>;
 
+/**
+ * A heading plus the prose beneath it.
+ *
+ * Sites document themselves. A crawl that keeps only headings throws away the
+ * text that says what a section is *for* — on one target, every section
+ * described the exact automation hazard it posed, and the planner never saw a
+ * word of it. Intent is usually sitting in the DOM for free.
+ */
+export const PageSection = z.object({
+  heading: z.string(),
+  level: z.number().int().min(1).max(6),
+  /** Prose under this heading, whitespace-collapsed and truncated. */
+  text: z.string(),
+  /** Accessible names of interactive controls inside this section. */
+  controls: z.array(z.string()).default([]),
+});
+export type PageSection = z.infer<typeof PageSection>;
+
 export const PageNode = z.object({
   url: z.string().url(),
   /** Path with numeric/uuid segments replaced by :id, for grouping. */
@@ -51,6 +69,8 @@ export const PageNode = z.object({
   /** Discovered by following a link vs. by hooking History.pushState. */
   discoveredVia: z.enum(['seed', 'link', 'spaRoute', 'sitemap']),
   headings: z.array(z.object({ level: z.number().int().min(1).max(6), text: z.string() })),
+  /** Headings with the prose beneath them — what the page says it does. */
+  sections: z.array(PageSection).default([]),
   landmarks: z.array(z.string()).default([]),
   forms: z.array(FormModel).default([]),
   /**

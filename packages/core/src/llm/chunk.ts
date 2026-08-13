@@ -99,6 +99,11 @@ export interface PageSummary {
   depth: number;
   discoveredVia: PageNode['discoveredVia'];
   headings: HeadingSummary[];
+  /**
+   * What the page says about itself. Clipped hard here; `PageDetail` carries the
+   * full text for the pages the planner actually works on.
+   */
+  sections: Array<{ heading: string; text: string }>;
   /** ARIA landmarks — the closest thing the crawler records to "nav". */
   landmarks: string[];
   formCount: number;
@@ -177,6 +182,10 @@ export function summarisePage(page: PageNode): PageSummary {
     depth: page.depth,
     discoveredVia: page.discoveredVia,
     headings: page.headings.slice(0, MAX_HEADINGS).map((h) => ({ level: h.level, text: clip(h.text) })),
+    sections: page.sections
+      .filter((s) => s.text.length > 0)
+      .slice(0, 10)
+      .map((s) => ({ heading: clip(s.heading, 80), text: clip(s.text, 120) })),
     landmarks: page.landmarks,
     formCount: page.forms.length,
     mutatingFormCount: page.forms.filter((f) => f.mutating).length,
@@ -240,6 +249,9 @@ export interface PageDetail extends PageSummary {
 export function summarisePageDetail(page: PageNode): PageDetail {
   return {
     ...summarisePage(page),
+    // Full prose here, not the clipped form: this is what the planner reads when
+    // deciding what a section is for.
+    sections: page.sections.map((s) => ({ heading: clip(s.heading, 160), text: clip(s.text, 400) })),
     forms: page.forms.map(summariseForm),
     interactive: bestSelectors(page.interactive, MAX_INTERACTIVE),
     consoleErrors: page.consoleErrors.slice(0, 10).map((e) => clip(e, 200)),

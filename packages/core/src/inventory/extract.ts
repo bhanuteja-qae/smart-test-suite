@@ -1,10 +1,11 @@
 import type { Page } from 'playwright';
-import type { FieldModel, FormModel, SelectorCandidate } from '../types/index.js';
+import type { FieldModel, FormModel, PageSection, SelectorCandidate } from '../types/index.js';
 
 /** Everything the crawler pulls out of a loaded document in one `page.evaluate` round trip. */
 export interface ExtractedPage {
   title: string;
   headings: Array<{ level: number; text: string }>;
+  sections: PageSection[];
   landmarks: string[];
   forms: FormModel[];
   interactive: SelectorCandidate[];
@@ -822,6 +823,98 @@ export function inPageExtract(): ExtractedPage {
     return headings;
   }
 
+  /**
+   * A heading plus the prose that belongs to it.
+   *
+   * Container strategy first: if the heading sits in a `section`/`article`/
+   * `fieldset`/`li`/`div` that contains no *other* heading, that container is the
+   * section and its text is the prose. Otherwise fall back to walking forward
+   * through siblings until the next heading of the same or higher level.
+   *
+   * Nested heading text is removed so the prose does not just echo the title.
+   */
+  function buildSections(): Array<{
+    heading: string;
+    level: number;
+    text: string;
+    controls: string[];
+  }> {
+    const MAX_SECTIONS = 40;
+    const MAX_SECTION_CHARS = 400;
+    const MAX_TOTAL_CHARS = 2000;
+    const MAX_CONTROLS = 8;
+    const CONTAINERS = new Set(['SECTION', 'ARTICLE', 'FIELDSET', 'LI', 'DIV', 'MAIN', 'ASIDE']);
+
+    const out: Array<{ heading: string; level: number; text: string; controls: string[] }> = [];
+    let budget = MAX_TOTAL_CHARS;
+
+    const headingEls = Array.from(document.querySelectorAll('h1, h2, h3, h4, h5, h6, [role="heading"]'));
+
+    for (const el of headingEls) {
+      if (out.length >= MAX_SECTIONS || budget <= 0) break;
+      if (!isVisible(el)) continue;
+
+      const headingText = truncate(clean(el.textContent), 160);
+      if (headingText.length === 0) continue;
+
+      const tag = tagOf(el);
+      let level = Number.parseInt(tag.slice(1), 10);
+      if (!Number.isFinite(level) || level < 1 || level > 6) {
+        level = Number.parseInt(attr(el, 'aria-level') ?? '2', 10);
+      }
+      if (!Number.isFinite(level) || level < 1) level = 2;
+      if (level > 6) level = 6;
+
+      // Nearest ancestor that owns this heading alone.
+      let container: Element | null = null;
+      for (let node = el.parentElement; node !== null; node = node.parentElement) {
+        if (!CONTAINERS.has(node.tagName)) continue;
+        if (node.querySelectorAll('h1, h2, h3, h4, h5, h6, [role="heading"]').length === 1) {
+          container = node;
+          break;
+        }
+        break;
+      }
+
+      let prose = '';
+      const controls: string[] = [];
+
+      if (container !== null) {
+        const clone = container.cloneNode(true) as Element;
+        clone.querySelectorAll('h1, h2, h3, h4, h5, h6, [role="heading"]').forEach((h) => h.remove());
+        prose = clean(clone.textContent);
+        container
+          .querySelectorAll('a[href], button, input, select, textarea, [role="button"], [role="link"]')
+          .forEach((control) => {
+            if (controls.length >= MAX_CONTROLS) return;
+            const name = truncate(accessibleName(control), 60);
+            if (name.length > 0 && !controls.includes(name)) controls.push(name);
+          });
+      } else {
+        // No clean container: take following siblings until the next heading.
+        const parts: string[] = [];
+        for (let node = el.nextElementSibling; node !== null; node = node.nextElementSibling) {
+          const nextTag = tagOf(node);
+          if (/^h[1-6]$/.test(nextTag) || node.getAttribute('role') === 'heading') break;
+          // Stop at a sibling that owns its own heading, otherwise a page-level h1
+          // absorbs every section beneath it and duplicates the whole document.
+          if (node.querySelector('h1, h2, h3, h4, h5, h6, [role="heading"]') !== null) break;
+          parts.push(clean(node.textContent));
+          if (parts.join(' ').length > MAX_SECTION_CHARS) break;
+        }
+        prose = clean(parts.join(' '));
+      }
+
+      if (prose.length === 0 && controls.length === 0) continue;
+
+      const text = truncate(prose, Math.min(MAX_SECTION_CHARS, budget));
+      budget -= text.length;
+      out.push({ heading: headingText, level, text, controls });
+    }
+
+    return out;
+  }
+
   function buildLandmarks(): string[] {
     const landmarkRoles = new Set([
       'banner',
@@ -978,6 +1071,7 @@ export function inPageExtract(): ExtractedPage {
   return {
     title: clean(document.title),
     headings: buildHeadings(),
+    sections: buildSections(),
     landmarks: buildLandmarks(),
     forms: buildForms(),
     interactive: buildInteractive(),

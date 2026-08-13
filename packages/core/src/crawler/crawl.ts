@@ -341,6 +341,7 @@ async function visitPage(
       depth: item.depth,
       discoveredVia: item.discoveredVia,
       headings: extracted.headings,
+      sections: extracted.sections,
       landmarks: extracted.landmarks,
       forms: extracted.forms,
       interactive: extracted.interactive,
