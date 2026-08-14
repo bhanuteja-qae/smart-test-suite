@@ -70,7 +70,7 @@ export function projectDir(id: string): string {
 }
 
 /** Sub-directories every project gets. */
-export const PROJECT_SUBDIRS = ['tests', 'pages', 'fixtures', 'reports'] as const;
+export const PROJECT_SUBDIRS = ['tests', 'pages', 'fixtures', 'features', 'reports'] as const;
 export type ProjectSubdir = (typeof PROJECT_SUBDIRS)[number];
 
 export function projectSubdir(id: string, sub: ProjectSubdir): string {

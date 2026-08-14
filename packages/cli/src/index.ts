@@ -39,6 +39,7 @@ import {
   saveCorrections,
   planTests,
   renderFixtures,
+  renderGherkin,
   renderPageObject,
   renderPlaywrightConfig,
   reviewScreenshots,
@@ -104,6 +105,12 @@ async function readJson<T>(file: string, schema: ZodType<T, ZodTypeDef, unknown>
 async function writeJson(file: string, value: unknown): Promise<void> {
   await mkdir(path.dirname(file), { recursive: true });
   await writeFile(file, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
+}
+
+/** Plain overwrite, no merge: for derived artifacts nobody is expected to hand-edit. */
+async function writeText(file: string, content: string): Promise<void> {
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, content, 'utf8');
 }
 
 /** Merge-aware write: hand edits outside @generated markers survive. */
@@ -277,6 +284,17 @@ async function stagePlan(id: string): Promise<void> {
   const profile = await readJson(path.join(dir, 'profile.json'), SiteProfile, 'profile');
   const plan = await planTests(inventory, profile, await makeLlm('plan'), { allowWrites: project.allowWrites }, log);
   await writeJson(path.join(dir, 'plan.json'), plan);
+
+  // Deterministic, no LLM call: a Given/When/Then reading of the same cases,
+  // so the plan can be reviewed before `generate` ever spends a model call.
+  const features = renderGherkin(plan);
+  for (const file of features) {
+    await writeText(path.join(dir, file.relativePath), file.content);
+  }
+  if (features.length > 0) {
+    log('info', `plan: wrote ${features.length} Gherkin feature file(s) under features/ — a readable view of the plan`);
+  }
+
   const mutating = plan.cases.filter((c) => c.mutating).length;
   log('info', `plan complete: ${plan.cases.length} case(s), ${mutating} mutating, ${plan.outOfScope.length} out of scope`);
 }
@@ -414,7 +432,7 @@ async function main(): Promise<void> {
       `smart-test-suite\n\nUsage: sts <stage> --project <id>\n\nStages:\n` +
         `  crawl     visit the site and write inventory.json\n` +
         `  profile   ask the LLM what this site is        -> profile.json\n` +
-        `  plan      ask the LLM what to test             -> plan.json\n` +
+        `  plan      ask the LLM what to test             -> plan.json + features/*.feature\n` +
         `  data      generate form test data              -> testdata.json\n` +
         `  generate  write specs, fixtures, page objects and playwright.config.ts\n` +
         `  test      run the generated suite\n` +
