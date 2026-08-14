@@ -19,6 +19,7 @@ const SPEC_SOURCES = [
   { dir: 'tests', kind: 'spec', extensions: ['.ts', '.js'] },
   { dir: 'pages', kind: 'pageObject', extensions: ['.ts', '.js'] },
   { dir: 'fixtures', kind: 'fixture', extensions: ['.json', '.ts', '.js', '.csv'] },
+  { dir: 'features', kind: 'feature', extensions: ['.feature'] },
 ] as const;
 
 const MAX_SPEC_FILES = 500;
@@ -46,6 +47,7 @@ const CONTENT_TYPES = new Map<string, string>([
   ['.map', 'application/json; charset=utf-8'],
   ['.txt', 'text/plain; charset=utf-8'],
   ['.md', 'text/plain; charset=utf-8'],
+  ['.feature', 'text/plain; charset=utf-8'],
   ['.svg', 'image/svg+xml'],
   ['.png', 'image/png'],
   ['.jpg', 'image/jpeg'],

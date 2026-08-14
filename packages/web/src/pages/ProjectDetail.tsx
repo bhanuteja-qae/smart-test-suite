@@ -758,7 +758,10 @@ function SpecsTab({ projectId }: { projectId: string }) {
         <p className="note">
           Specs are read-only here. Edit them in your IDE at{' '}
           <code className="mono">./data/projects/{projectId}/tests/</code> — the Generate stage rewrites
-          this directory, so commit or move anything you want to keep.
+          this directory, so commit or move anything you want to keep.{' '}
+          <code className="mono">features/*.feature</code> is a Given/When/Then reading of{' '}
+          <code className="mono">plan.json</code>, rewritten every Plan run — read it there to see what
+          the LLM planned before any Playwright code exists.
         </p>
         <div className="specs">
           <ul className="file-list">

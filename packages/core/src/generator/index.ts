@@ -39,3 +39,5 @@ export {
   renderHealthBlock,
   renderHealthSupport,
 } from './health.js';
+export { renderGherkin } from './gherkin.js';
+export type { GherkinFile } from './gherkin.js';

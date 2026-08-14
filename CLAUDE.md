@@ -74,6 +74,27 @@ Each stage is a separate child process with its own artifact under
 `${DATA_DIR}/projects/<id>/`. Stages are independently re-runnable. Stopping
 after `plan` is legitimate — `plan.json` is a deliverable on its own.
 
+## Gherkin feature files — reading the plan before codegen
+
+`plan` writes `features/<routeGroup>.feature` alongside `plan.json`, one file
+per `routeGroup` (same grouping `generateSpecs` uses for `.spec.ts` files, so
+the two line up). This is `generator/gherkin.ts`'s `renderGherkin()` — a pure,
+deterministic projection of `TestCase.steps`/`assertions` into Given/When/Then,
+**no LLM call**. It exists because nobody reviews thirty cases as parallel
+`steps: string[]` / `assertions: string[]` JSON arrays; Given/When/Then is the
+format that puts action, outcome, oracle and rationale in one glance, which is
+what makes it possible to sanity-check *what the LLM decided to test* before
+spending a `generate` call turning it into Playwright. Tags carry the
+metadata Gherkin has no field for: `@<id> @<category> @priority-<priority>
+@oracle-<oracleTier>` and `@mutating` when set; oracle, rationale, target page
+and dataRefs are `#` comments.
+
+These files are rewritten wholesale on every `plan` run — like `visual.json`,
+they are advisory, not merged, and hand edits are not preserved. Exposed
+read-only through the existing `GET /projects/:id/specs` endpoint (added as a
+fourth `SPEC_SOURCES` entry in `packages/server/src/routes/artifacts.ts`),
+so the dashboard's Specs tab shows them for free.
+
 ## The fixtures contract
 
 Generated specs do:
