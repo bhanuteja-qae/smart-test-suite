@@ -2,14 +2,18 @@
 /**
  * End-to-end check on the Tier-A battery in `core/generator/health.ts`.
  *
- * Renders the battery against two local fixture pages, runs the result under a
- * real browser, and asserts on what fired:
+ * Renders the battery against four local fixture pages, runs the result under
+ * a real browser, and asserts on what fired:
  *
  *   - `clean.html` must produce **zero** findings. This is the important half.
  *     A generator that reports defects on a healthy page is worse than one that
  *     reports nothing, because its output stops being read.
  *   - `dirty.html` must trip **every** oracle it seeds a specimen for. A check
  *     that has never been observed to fire is a check nobody should rely on.
+ *   - `occluded.html` must catch a cross-origin frame covering a link, and
+ *     report (not assert) the softer overlap/overflow/clipped-text findings.
+ *   - `expanding.html` must stay clean while its menu is shut and catch a
+ *     text collision that only exists once it's open.
  *
  * Nothing here talks to the network or to a model, so it runs in CI and costs
  * nothing. Requires the workspace to be built (`pnpm build`) and Playwright's
@@ -20,17 +24,19 @@
 import { createServer } from 'node:http';
 import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '..');
 const fixtures = path.join(repo, 'fixtures', 'oracle-selftest');
 
+// pathToFileURL, not the bare path: on Windows an absolute path starts with a
+// drive letter, which the ESM loader reads as an unsupported "c:" URL scheme.
 const { renderHealthBlock, renderHealthSupport, HEALTH_IMPORT, disclosureControls } = await import(
-  path.join(repo, 'packages', 'core', 'dist', 'generator', 'health.js')
+  pathToFileURL(path.join(repo, 'packages', 'core', 'dist', 'generator', 'health.js')).href
 );
 
 /** Oracles the dirty fixture seeds a specimen for. Each must be seen to fail. */
@@ -255,17 +261,32 @@ try {
   const nodeModules = path.dirname(path.dirname(pwDir));
   spawnSync('ln', ['-sfn', nodeModules, path.join(workdir, 'node_modules')]);
 
-  const tsc = spawnSync(
-    process.execPath,
-    [path.join(repo, 'node_modules', '.bin', '..', 'typescript', 'bin', 'tsc'), '-p', workdir],
-    { encoding: 'utf8' },
-  );
+  // Resolve tsc the same way pwDir was resolved above where possible, but fall
+  // back to this image's own baked-in copy first. On Windows, `pnpm install`
+  // run under Git Bash writes `node_modules/typescript` as an absolute
+  // `/c/Users/...` symlink target rather than a relative one; that resolves
+  // fine on the host but is meaningless once the repo is bind-mounted into a
+  // container, because `/c/...` is not a path that exists in there. The image
+  // built its own node_modules with a real `pnpm install` inside Linux, so its
+  // copy is never subject to that failure mode.
+  const dockerTsc = '/app/node_modules/typescript/bin/tsc';
+  const hostTsc = path.join(repo, 'node_modules', 'typescript', 'bin', 'tsc');
+  const tscBin = existsSync(dockerTsc) ? dockerTsc : hostTsc;
+
+  const tsc = spawnSync(process.execPath, [tscBin, '-p', workdir], { encoding: 'utf8' });
   if (tsc.status === 0) {
     console.log('ok  generated code type-checks under the strict config');
+  } else if ((tsc.stdout ?? '').trim() === '') {
+    // tsc itself never ran far enough to report a diagnostic — a broken
+    // resolution, a missing binary, a crash. Blaming the generated code for
+    // this teaches people to ignore a check that fails blank.
+    failed = true;
+    console.error(`ENVIRONMENT ERROR — could not run tsc at ${tscBin}, not a compile failure:`);
+    console.error((tsc.stderr ?? '(no output on stdout or stderr)').replace(/^/gm, '    '));
   } else {
     failed = true;
     console.error('DOES NOT COMPILE — generated code failed type-checking:');
-    console.error((tsc.stdout ?? '').replace(/^/gm, '    '));
+    console.error(tsc.stdout.replace(/^/gm, '    '));
   }
 
   // Async spawn, not spawnSync. The fixture server runs on this process's event
@@ -326,15 +347,21 @@ try {
     process.exit(1);
   }
 
-  // Half one: no false positives. This is the half that matters most.
+  // Half one: no false positives. This is the half that matters most. Tracked
+  // on its own flag, not the shared `failed`, so an unrelated earlier failure
+  // (the compile check, the pre-flight safety check) can never suppress this
+  // line — the reader needs to know this specific fact regardless of what
+  // else in the run is broken.
+  let cleanFailed = false;
   for (const result of clean) {
     if (result.status !== 'passed') {
       failed = true;
+      cleanFailed = true;
       console.error(`FALSE POSITIVE — "${result.title}" failed on the clean fixture:`);
       console.error(result.errors.replace(/^/gm, '    '));
     }
   }
-  if (!failed) console.log(`ok  clean fixture produced no findings (${clean.length} test(s))`);
+  if (!cleanFailed) console.log(`ok  clean fixture produced no findings (${clean.length} test(s))`);
 
   // Half two: every seeded defect was actually caught.
   const dirtyText = dirty.map((r) => r.errors).join('\n');

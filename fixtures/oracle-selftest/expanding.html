@@ -7,7 +7,14 @@
   body { font-family: system-ui, sans-serif; margin: 0; padding: 24px; }
   h1 { font-size: 20px; }
 
-  .sidebar { width: 190px; }
+  /*
+    140px, not 190px: at 190px "Book Store Application" sits right at the
+    wrap boundary (~158px of 170px available) — one font-metrics rounding
+    away from silently rendering on a single line and seeding nothing. 140px
+    forces a clear, non-marginal wrap (~158px of text in ~120px available)
+    so the defect below reproduces the same way on every engine.
+  */
+  .sidebar { width: 140px; }
 
   /*
     The seeded defect, and it is a real-world one rather than a contrivance.

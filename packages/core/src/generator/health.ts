@@ -271,6 +271,15 @@ export interface LayoutFindings {
   occludedByAd: string[];
   /** Text runs sitting behind unrelated text. Asserted. */
   textBehindText: string[];
+  /**
+   * Text runs sitting behind a \`position: fixed\` or \`position: sticky\`
+   * element — a consent banner, a sticky header. Reported, not asserted, the
+   * same treatment as \`occludedByOwnContent\`: the covered content is
+   * dismissible in one click, so this is usually a decision rather than a
+   * defect, and a check that fails on every consent-banner site teaches
+   * people to stop reading its failures.
+   */
+  textBehindFixedOverlay: string[];
   /** Interactive elements covered by the site's own markup. Reported. */
   occludedByOwnContent: string[];
   overflowing: string[];
@@ -281,6 +290,7 @@ export interface LayoutFindings {
 const EMPTY_LAYOUT: LayoutFindings = {
   occludedByAd: [],
   textBehindText: [],
+  textBehindFixedOverlay: [],
   occludedByOwnContent: [],
   overflowing: [],
   clipped: [],
@@ -350,7 +360,80 @@ export async function scanLayout(page: Page): Promise<LayoutFindings> {
     /** Rendered but invisible: excluded, because nothing can be "behind" it. */
     const invisible = (el: Element): boolean => {
       const style = getComputedStyle(el);
-      return style.visibility === 'hidden' || Number(style.opacity) < 0.1 || style.display === 'none';
+      if (style.visibility === 'hidden' || Number(style.opacity) < 0.1 || style.display === 'none') return true;
+      // The screen-reader-only idiom. The element reports itself visible,
+      // opaque and displayed; the paint is removed by a clip enclosing no
+      // area. Nothing is drawn, so nothing can be behind it.
+      //
+      // \`inset(0)\` is deliberately NOT matched here: its numbers are all zero
+      // and it clips nothing at all.
+      const path = style.clipPath;
+      if (/^(polygon|circle|ellipse)\\(/.test(path)) {
+        const nums = path.match(/-?[\\d.]+/g);
+        if (nums !== null && nums.every((n) => Number(n) === 0)) return true;
+      }
+      // The legacy property, still the most common form of the same trick.
+      if (/^rect\\((0px[,\\s]+){3}0px\\)$/.test(style.clip.replace(/\\s+/g, ' '))) return true;
+      return false;
+    };
+
+    /**
+     * The part of a text run that is actually painted.
+     *
+     * A Range rect says where the glyphs *would* go. An ancestor with
+     * \`overflow\` other than \`visible\` removes whatever falls outside its box
+     * before anything reaches the screen, and what is never painted can be
+     * neither behind nor in front of anything else.
+     *
+     * \`overflow: visible\` ancestors are left strictly alone. Text spilling out
+     * of one of those really does render on top of its neighbours — that is
+     * the defect this scan exists to catch, and clipping here would blind it.
+     * Text lost to a clipping ancestor is not dropped from the report either;
+     * it is what \`clipped\` already covers.
+     *
+     * Returns null when the run is clipped away entirely.
+     */
+    const paintedRect = (rect: DOMRect, from: Element): DOMRect | null => {
+      let left = rect.left;
+      let top = rect.top;
+      let right = rect.right;
+      let bottom = rect.bottom;
+      for (let el: Element | null = from; el !== null; el = el.parentElement) {
+        const style = getComputedStyle(el);
+        // overflow-x and overflow-y are read separately. The shorthand collapses
+        // to a two-token string ('visible hidden') the moment the two axes
+        // differ, which never equals 'visible' even when one axis genuinely is
+        // not clipping — common on horizontally-scrolling rows and on icon
+        // buttons that clip only vertically.
+        const clipsX = style.overflowX !== 'visible';
+        const clipsY = style.overflowY !== 'visible';
+        const hasClipPath = style.clipPath !== 'none';
+        const hasLegacyClip = style.clip !== 'auto';
+        if (!clipsX && !clipsY && !hasClipPath && !hasLegacyClip) continue;
+
+        // CSS clips descendants at the padding edge, not the border edge that
+        // getBoundingClientRect() returns — subtract the border so the clip
+        // boundary matches what is actually painted.
+        const box = el.getBoundingClientRect();
+        const borderLeft = parseFloat(style.borderLeftWidth) || 0;
+        const borderTop = parseFloat(style.borderTopWidth) || 0;
+        const borderRight = parseFloat(style.borderRightWidth) || 0;
+        const borderBottom = parseFloat(style.borderBottomWidth) || 0;
+
+        // Only the axis that is actually clipped gets intersected, so an
+        // ancestor clipping vertically cannot also crop a run horizontally
+        // just because it is somewhere in the chain.
+        if (clipsX || hasClipPath || hasLegacyClip) {
+          left = Math.max(left, box.left + borderLeft);
+          right = Math.min(right, box.right - borderRight);
+        }
+        if (clipsY || hasClipPath || hasLegacyClip) {
+          top = Math.max(top, box.top + borderTop);
+          bottom = Math.min(bottom, box.bottom - borderBottom);
+        }
+        if (right - left < 1 || bottom - top < 1) return null;
+      }
+      return new DOMRect(left, top, right - left, bottom - top);
     };
 
     const occludedByAd: string[] = [];
@@ -394,6 +477,19 @@ export async function scanLayout(page: Page): Promise<LayoutFindings> {
      * top at those coordinates returns the wrong answer, or none.
      * ------------------------------------------------------------------ */
     const textBehindText: string[] = [];
+    const textBehindFixedOverlay: string[] = [];
+    // Walks up from an element to see whether a \`position: fixed\` or
+    // \`position: sticky\` ancestor pins it to the viewport — a consent
+    // banner, a sticky header. Those are dismissible in one click and the
+    // covered text underneath is not misrendered, only temporarily hidden, so
+    // a collision involving one is reported rather than asserted.
+    const isFixedOrSticky = (el: Element): boolean => {
+      for (let node: Element | null = el; node !== null; node = node.parentElement) {
+        const position = getComputedStyle(node).position;
+        if (position === 'fixed' || position === 'sticky') return true;
+      }
+      return false;
+    };
     const runs: Array<{ text: string; parent: Element; rect: DOMRect }> = [];
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
 
@@ -411,7 +507,9 @@ export async function scanLayout(page: Page): Promise<LayoutFindings> {
       const rects = Array.from(range.getClientRects());
       range.detach();
       for (const rect of rects) {
-        if (onScreen(rect)) runs.push({ text, parent, rect });
+        // Compare what the browser paints, not what layout proposed.
+        const painted = paintedRect(rect, parent);
+        if (painted !== null && onScreen(painted)) runs.push({ text, parent, rect: painted });
       }
     }
 
@@ -421,8 +519,8 @@ export async function scanLayout(page: Page): Promise<LayoutFindings> {
       return width > 0 && height > 0 ? width * height : 0;
     };
 
-    for (let i = 0; i < runs.length && textBehindText.length < 12; i += 1) {
-      for (let j = i + 1; j < runs.length && textBehindText.length < 12; j += 1) {
+    for (let i = 0; i < runs.length && textBehindText.length + textBehindFixedOverlay.length < 12; i += 1) {
+      for (let j = i + 1; j < runs.length && textBehindText.length + textBehindFixedOverlay.length < 12; j += 1) {
         const a = runs[i];
         const b = runs[j];
         if (a === undefined || b === undefined) continue;
@@ -440,11 +538,17 @@ export async function scanLayout(page: Page): Promise<LayoutFindings> {
         // a third of the smaller run to be buried keeps this to real collisions.
         if (smaller <= 0 || area / smaller < 0.3) continue;
 
-        textBehindText.push(
-          \`"\${a.text.slice(0, 36)}" (\${describe(a.parent)}) collides with "\${b.text.slice(0, 36)}" (\${describe(
-            b.parent,
-          )})\`,
-        );
+        const line = \`"\${a.text.slice(0, 36)}" (\${describe(a.parent)}) collides with "\${b.text.slice(0, 36)}" (\${describe(
+          b.parent,
+        )})\`;
+        // The threshold and the pair loop are untouched — this only decides
+        // which bucket a genuine collision lands in, not whether it counts as
+        // one.
+        if (isFixedOrSticky(a.parent) || isFixedOrSticky(b.parent)) {
+          textBehindFixedOverlay.push(line);
+        } else {
+          textBehindText.push(line);
+        }
       }
     }
 
@@ -476,7 +580,7 @@ export async function scanLayout(page: Page): Promise<LayoutFindings> {
       }
     }
 
-    return { occludedByAd, textBehindText, occludedByOwnContent, tinyTargets, overflowing, clipped };
+    return { occludedByAd, textBehindText, textBehindFixedOverlay, occludedByOwnContent, tinyTargets, overflowing, clipped };
   });
 }
 
@@ -490,6 +594,7 @@ function reportLayout(findings: LayoutFindings, where: string, testInfo: TestInf
 
   const notes: Array<[string, string[]]> = [
     ['overlap', findings.occludedByOwnContent],
+    ['overlay-text', findings.textBehindFixedOverlay],
     ['viewport-overflow', findings.overflowing],
     ['clipped-text', findings.clipped],
     ['small-target', findings.tinyTargets],
