@@ -41,12 +41,14 @@ CSS and XPath never reach generated code.
 
 ```
 URL ─→ crawl ─→ SiteInventory ─→ [LLM] SiteProfile ─→ [LLM] TestPlan
-                                                          │
-                          ┌───────────────────────────────┘
-                          ▼
-                   [LLM] TestDataSet ─→ [LLM] spec files ─→ playwright test ─→ report
-                                                     ▲
-                                      [LLM] heal a broken selector (opt-in)
+                    │                                     │
+                    │             ┌───────────────────────┘
+                    │             ▼
+                    │      [LLM] TestDataSet ─→ [LLM] spec files ─→ playwright test ─→ report
+                    │                                        ▲
+                    │                         [LLM] heal a broken selector (opt-in)
+                    ▼
+             [LLM] vision review of screenshots ─→ visual.json (advisory, never fails a build)
 ```
 
 Each stage is a separate child process, resumable, with its own artifact on
@@ -57,10 +59,15 @@ code — the plan is a deliverable in its own right.
 |---|---|---|---|
 | `crawl` | `project.json` | `inventory.json` | no |
 | `profile` | inventory | `profile.json` | yes |
-| `plan` | inventory + profile | `plan.json` | yes |
+| `plan` | inventory + profile | `plan.json`, `features/*.feature` | yes |
 | `data` | inventory + plan | `testdata.json` | yes |
 | `generate` | all of the above | `tests/`, `pages/`, `fixtures/`, `playwright.config.ts` | yes |
 | `test` | generated project | `reports/` | no |
+| `vision` | crawl screenshots | `visual.json` | yes (advisory only) |
+
+`plan` also renders each `TestCase` as Gherkin — deterministic, no LLM call —
+so what the model decided to test is reviewable as Given/When/Then before
+spending a `generate` call turning it into Playwright.
 
 ## Regeneration doesn't clobber your edits
 
@@ -75,6 +82,34 @@ test('signs in with valid credentials', async ({ page }) => { ... });
 Anything outside those markers survives regeneration. Edit specs in your own
 IDE at `data/projects/<id>/tests/` — the dashboard shows them read-only on
 purpose, because your editor is better than a textarea in a browser.
+
+## Finding bugs without an LLM guessing at them
+
+Every generated spec carries a deterministic health check that runs against
+**every crawled page**, no model involved: console errors, failed requests,
+broken images, duplicate DOM ids, leaked `{{template}}` placeholders, an
+advertisement covering a link, and text rendered on top of other text. These
+are measured, not inferred — the text-collision check compares actual glyph
+rectangles from a DOM `Range`, not element boxes, because element boxes are
+almost always larger than their letters and report collisions that are not
+visually real.
+
+A second pass re-measures every page with its disclosure menus **open**,
+because collapsed markup hides real defects — a sidebar label that fits its
+box while collapsed can overflow onto the row below the moment its group
+expands, and the collapsed page shows no sign of it.
+
+Findings split into what's asserted and what's only reported: an ad blocking
+a link fails the build, because the user genuinely cannot click it. A
+`position: fixed` cookie banner temporarily covering something mid-scroll is
+reported instead — dismissible in one click, so it is usually a decision, not
+a defect, and asserting on it would red-flag every consent-banner site the
+tool ever meets.
+
+This whole layer is covered by its own self-test, independent of any live
+site or LLM — see [Local development](#local-development). `docs/finding-bugs.md`
+is the fuller method (four tiers of bugs, from "wrong with no spec at all" to
+"an opinion about intent that gets routed out of scope").
 
 ## Safety defaults
 
@@ -92,17 +127,23 @@ purpose, because your editor is better than a textarea in a browser.
 ## Configuration
 
 ```bash
-LLM_BASE_URL=https://openrouter.ai/api/v1   # or Groq, OpenAI, Ollama, any OpenAI-compatible endpoint
+LLM_BASE_URL=https://openrouter.ai/api/v1   # or Groq, OpenAI, Google AI Studio, Ollama — any OpenAI-compatible endpoint
 LLM_API_KEY=...
-LLM_MODEL=anthropic/claude-sonnet-4.5
+LLM_MODEL=anthropic/claude-sonnet-4.5       # default for any stage without its own override
+LLM_MODEL_PLAN=...                          # LLM_MODEL_<STAGE>, stage upper-cased — profile, plan,
+LLM_MODEL_GENERATE=...                      # data, generate and vision can each pin a different model
 LLM_CONTEXT_BUDGET=100000                   # inventory is chunked across calls above this
 DATA_DIR=/data
 PORT=3000
 MAX_CONCURRENT_RUNS=2
 ```
 
-The six prompts live in `prompts/` as plain markdown. Drop a file with the same
-name into `data/projects/<id>/prompts/` to override one for a single project.
+Nothing loads `.env` automatically — pass `--env-file .env` to `docker run` or
+`node --env-file=.env`.
+
+The seven prompts live in `prompts/` as plain markdown. Drop a file with the
+same name into `data/projects/<id>/prompts/` to override one for a single
+project.
 
 ## Local development
 
@@ -119,6 +160,19 @@ CLI directly, without the server:
 DATA_DIR=./data node packages/cli/dist/index.js crawl --project my-site
 ```
 
+The health-check layer has its own self-test — four fixture pages, rendered
+and run in a real browser, no network or LLM involved:
+
+```bash
+pnpm verify          # verify:battery + verify:vision
+pnpm verify:battery   # the clean page produces zero findings, the dirty page
+                      # trips every seeded oracle, the occluded page catches
+                      # a same-origin-vs-cross-origin ad placement
+pnpm verify:vision    # a stub provider that inspects the request shape,
+                      # not just the response — catches a screenshot that
+                      # silently never arrived
+```
+
 ## Layout
 
 ```
@@ -128,7 +182,7 @@ packages/core     pure logic, no I/O and no console — crawler, LLM client,
 packages/cli      stage runner; the only package allowed to print
 packages/server   Fastify + SQLite + child-process queue + SSE
 packages/web      React dashboard
-prompts/          the six LLM prompt templates
+prompts/          the seven LLM prompt templates
 ```
 
 `core` has no dependency on `server` or `cli`, which is what keeps the CLI
@@ -138,14 +192,23 @@ usable standalone and would let a different frontend sit on the same engine.
 
 Being straight about this rather than implying more than was tested.
 
-**Verified end to end:** crawl against a live site (pages, depths, link and SPA
-route discovery, form extraction with labels/types/validation constraints/select
-options, role-based selectors measured to match exactly one element, `mutating`
-correctly set on POST forms); the deterministic generators (page objects,
-fixtures, `playwright.config.ts`); marker-based merge preserving hand edits; the
-server API including project creation, the run queue spawning the CLI as a child
-process, level-tagged log capture, artifact serving, and path-traversal
-rejection.
+**The Docker image is built, run, and has driven real pipelines against real
+models.** It's been pointed at several live, unmodified sites — a banking demo
+(parasoft.com/parabank), a widget playground (demoqa.com), a university
+homepage (umbc.edu, 100 pages deep) — end to end through crawl, profile, plan,
+data, generate, and test, against a real LLM. On the university run it found
+three genuine, independently-verified defects from a URL alone: two dead links
+(HTTP 404) and a 25.7 MB TIFF served as if it were a renderable image (no
+browser decodes TIFF, so every visitor downloaded 25.7 MB and saw nothing).
+
+**Also verified end to end:** crawl against a live site (pages, depths, link
+and SPA route discovery, form extraction with labels/types/validation
+constraints/select options, role-based selectors measured to match exactly one
+element, `mutating` correctly set on POST forms); the deterministic generators
+(page objects, fixtures, `playwright.config.ts`, the health-check battery);
+marker-based merge preserving hand edits; the server API including project
+creation, the run queue spawning the CLI as a child process, level-tagged log
+capture, artifact serving, and path-traversal rejection.
 
 **The fixtures contract is verified by compilation:** a spec written to prompt
 04's exact skeleton typechecks against a generated `fixtures/testdata.ts` under
@@ -156,23 +219,20 @@ the read-only test passed and the mutating test skipped itself because
 `allowWrites` was false, which is the write-gate working at run time rather than
 just on paper.
 
-**All six stages have run end to end against a stub provider.** A local
-OpenAI-compatible server returned hand-authored responses, so the real HTTP
-client, prompt rendering, JSON extraction, Zod validation, chunking, spec
-validator, marker merge and file writing all executed. Result: 4 cases planned,
-4 spec files generated, suite runs 3 passed / 1 skipped — the skip being the
-mutating case correctly gated by `allowWrites=false`. The validator was
-confirmed doing its job: it rejected a spec using an unlisted selector, retried
-once, then dropped and recorded the case.
+**The health-check layer carries its own gate**, independent of any live site:
+`pnpm verify` renders the battery against fixture pages seeded with known
+defects and runs it in a real browser — a clean page must produce zero
+findings (false positives are the half that matters most), a dirty page must
+trip every oracle it seeds, and an occlusion fixture proves the ad-placement
+check keys on cross-origin, not same-origin.
 
-**Not yet verified:** no *real model* has driven the pipeline, so prompt quality
-— whether a given model actually respects the selector and marker rules — is
-unmeasured. The Docker image has not been built (no daemon was available in the
-environment it was developed in).
-
-**Known limitations:** network capture only records requests the browser makes
-during navigation, so endpoints behind a button click are missed — the crawler
-does not interact with pages. Accessibility checks, visual regression, and
+**Known limitations, current as of the last real run:** the interaction
+sweep — driving discovered buttons/links during the crawl rather than only
+navigating — defaults off, so an XHR behind a click is invisible and the
+inventory undercounts what a real user could reach. Selector healing
+(`heal/`) is implemented but has never executed against a real broken
+selector. Prompt quality beyond what these runs exercised is still
+unmeasured. Accessibility checks, visual regression assertions, and
 security/OWASP scanning are deliberately out of scope for v1; `core` has a
 `checks/` seam where they'd go.
 
